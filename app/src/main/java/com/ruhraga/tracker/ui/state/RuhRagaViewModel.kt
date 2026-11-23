@@ -376,6 +376,61 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateMushafProgress(
+            pageNumber: Int,
+            surahName: String,
+            juzNumber: Int,
+            markCompletedToday: Boolean = false
+    ) {
+        val safePage = pageNumber.coerceIn(1, 604)
+        val surahDisplay = "Surah $surahName"
+        if (markCompletedToday) {
+            updateAndSyncTodayMatrix { state ->
+                state.copy(
+                        tilawah =
+                                state.tilawah.copy(
+                                        currentPage = safePage,
+                                        surahTitle = surahDisplay,
+                                        juzLabel = "Juz $juzNumber",
+                                        ayatRange = "Halaman $safePage dari 604",
+                                        progressPercent = 100,
+                                        isCompletedToday = true
+                                )
+                )
+            }
+        } else {
+            _uiState.update { state ->
+                val pct =
+                        if (state.tilawah.isCompletedToday) 100
+                        else ((safePage.toFloat() / 604f) * 100f).toInt().coerceIn(1, 100)
+                val nextState =
+                        state.copy(
+                                tilawah =
+                                        state.tilawah.copy(
+                                                currentPage = safePage,
+                                                surahTitle = surahDisplay,
+                                                juzLabel = "Juz $juzNumber",
+                                                ayatRange = "Halaman $safePage dari 604",
+                                                progressPercent = pct
+                                        )
+                        )
+                storage.saveState(nextState)
+                nextState
+            }
+        }
+    }
+
+    fun toggleMushafBookmark(pageNumber: Int) {
+        val safePage = pageNumber.coerceIn(1, 604)
+        _uiState.update { state ->
+            val nextBookmark = if (state.tilawah.bookmarkedPage == safePage) null else safePage
+            val nextState =
+                    state.copy(tilawah = state.tilawah.copy(bookmarkedPage = nextBookmark))
+            storage.saveState(nextState)
+            nextState
+        }
+    }
+
     fun tapTasbih() {
         _uiState.update { state ->
             val t = state.tasbih

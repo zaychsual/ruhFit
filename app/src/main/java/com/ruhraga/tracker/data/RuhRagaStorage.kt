@@ -75,6 +75,9 @@ class RuhRagaStorage(context: Context) {
                     put("isCompletedToday", state.tilawah.isCompletedToday)
                     put("progressPercent", state.tilawah.progressPercent)
                     put("currentPage", state.tilawah.currentPage)
+                    put("surahTitle", state.tilawah.surahTitle)
+                    put("juzLabel", state.tilawah.juzLabel)
+                    put("ayatRange", state.tilawah.ayatRange)
                 }
             )
 
@@ -139,19 +142,44 @@ class RuhRagaStorage(context: Context) {
             )
         }
 
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(monthKey, matrixArray.toString())
             .putString(dayKey, dailyJson.toString())
             .putString("workout_plan_list", globalPlanArray.toString())
             .putBoolean("workout_plan_configured", state.isWorkoutPlanConfigured)
-            .apply()
+            .putInt("mushaf_bookmark_page", state.tilawah.bookmarkedPage ?: 0)
+        if (state.tilawah.currentPage > 0) {
+            editor.putInt("mushaf_last_page", state.tilawah.currentPage)
+                .putString("mushaf_last_surah", state.tilawah.surahTitle)
+                .putString("mushaf_last_juz", state.tilawah.juzLabel)
+                .putString("mushaf_last_ayat_range", state.tilawah.ayatRange)
+        }
+        editor.apply()
     }
 
     fun restoreInto(baseState: RuhRagaUiState, date: LocalDate = LocalDate.now()): RuhRagaUiState {
         var result = restoreWorkoutPlan(baseState)
+        result = restoreMushafGlobals(result)
         result = restoreMatrix(result, YearMonth.from(date))
         result = restoreDailyLog(result, date)
         return result.copy(displayedMatrixDays = result.matrixDays)
+    }
+
+    private fun restoreMushafGlobals(state: RuhRagaUiState): RuhRagaUiState {
+        val lastPage = prefs.getInt("mushaf_last_page", 0)
+        val bookmarkPage = prefs.getInt("mushaf_bookmark_page", 0).takeIf { it > 0 }
+        val lastSurah = prefs.getString("mushaf_last_surah", null)
+        val lastJuz = prefs.getString("mushaf_last_juz", null)
+        val lastRange = prefs.getString("mushaf_last_ayat_range", null)
+        return state.copy(
+            tilawah = state.tilawah.copy(
+                currentPage = if (lastPage > 0) lastPage else state.tilawah.currentPage,
+                surahTitle = lastSurah ?: state.tilawah.surahTitle,
+                juzLabel = lastJuz ?: state.tilawah.juzLabel,
+                ayatRange = lastRange ?: state.tilawah.ayatRange,
+                bookmarkedPage = bookmarkPage
+            )
+        )
     }
 
     fun loadMatrixForMonth(yearMonth: YearMonth): List<MatrixDayCell> {
@@ -392,10 +420,14 @@ class RuhRagaStorage(context: Context) {
 
             val tilawahObj = obj.optJSONObject("tilawah")
             val restoredTilawah: TilawahState = if (tilawahObj != null) {
+                val dailyPage = tilawahObj.optInt("currentPage", 0)
                 state.tilawah.copy(
                     isCompletedToday = tilawahObj.optBoolean("isCompletedToday", false),
                     progressPercent = tilawahObj.optInt("progressPercent", 0),
-                    currentPage = tilawahObj.optInt("currentPage", 0)
+                    currentPage = if (dailyPage > 0) dailyPage else state.tilawah.currentPage,
+                    surahTitle = tilawahObj.optString("surahTitle", "").ifBlank { state.tilawah.surahTitle },
+                    juzLabel = tilawahObj.optString("juzLabel", "").ifBlank { state.tilawah.juzLabel },
+                    ayatRange = tilawahObj.optString("ayatRange", "").ifBlank { state.tilawah.ayatRange }
                 )
             } else state.tilawah
 

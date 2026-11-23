@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Spa
@@ -43,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.ruhraga.tracker.ui.components.CircularProgressRing
 import com.ruhraga.tracker.ui.components.QiblaCompassSheet
 import com.ruhraga.tracker.ui.state.IbadahTab
+import com.ruhraga.tracker.ui.state.MushafMode
 import com.ruhraga.tracker.ui.state.PrayerItem
 import com.ruhraga.tracker.ui.state.RuhRagaUiState
 import com.ruhraga.tracker.ui.state.SunnahItem
@@ -81,6 +84,7 @@ fun IbadahTrackerScreen(
         onTogglePrayerJamaah: (String) -> Unit,
         onToggleSunnah: (String) -> Unit,
         onToggleTilawahComplete: () -> Unit,
+        onOpenMushaf: (MushafMode) -> Unit = {},
         onTapTasbih: () -> Unit,
         onToggleTahajjudAlarm: () -> Unit = {},
         onAdjustTahajjudTime: (Int, Int) -> Unit = { _, _ -> },
@@ -129,79 +133,81 @@ fun IbadahTrackerScreen(
             IbadahSegmentedControl(selectedTab = state.selectedIbadahTab, onSelectTab = onSelectTab)
         }
 
-        if (state.selectedIbadahTab == IbadahTab.FARDHU) {
-            item {
-                Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                            text = "FIVE PILLARS OF TIME",
-                            style =
-                                    MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.sp
-                                    ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        when (state.selectedIbadahTab) {
+            IbadahTab.FARDHU -> {
+                item {
                     Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier =
-                                    Modifier.clip(CircleShape)
-                                            .background(
-                                                    MaterialTheme.colorScheme.primary.copy(
-                                                            alpha = 0.14f
-                                                    )
-                                            )
-                                            .clickable { showQiblaSheet = true }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                                imageVector = Icons.Rounded.Explore,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                                text = "Kompas Kiblat • 295° NW",
+                                text = "FIVE PILLARS OF TIME",
                                 style =
                                         MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = FontWeight.Bold
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 1.sp
                                         ),
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier =
+                                        Modifier.clip(CircleShape)
+                                                .background(
+                                                        MaterialTheme.colorScheme.primary.copy(
+                                                                alpha = 0.14f
+                                                        )
+                                                )
+                                                .clickable { showQiblaSheet = true }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                    imageVector = Icons.Rounded.Explore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                    text = "Kompas Kiblat • 295° NW",
+                                    style =
+                                            MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold
+                                            ),
+                                    color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
+                items(state.prayers.size) { index ->
+                    val prayer = state.prayers[index]
+                    PrayerTrackerCard(
+                            prayer = prayer,
+                            countdownLabel = state.nextPrayerCountdown,
+                            onToggleComplete = { pendingConfirmPrayer = prayer },
+                            onToggleJamaah = { onTogglePrayerJamaah(prayer.id) }
+                    )
+                }
             }
-            items(state.prayers.size) { index ->
-                val prayer = state.prayers[index]
-                PrayerTrackerCard(
-                        prayer = prayer,
-                        countdownLabel = state.nextPrayerCountdown,
-                        onToggleComplete = { pendingConfirmPrayer = prayer },
-                        onToggleJamaah = { onTogglePrayerJamaah(prayer.id) }
-                )
+            IbadahTab.SUNNAH -> {
+                item {
+                    SunnahRoutineSection(
+                            items = state.sunnahItems,
+                            onRequestConfirmSunnah = { item -> pendingConfirmSunnah = item }
+                    )
+                }
             }
-        }
-
-        if (state.selectedIbadahTab == IbadahTab.FARDHU ||
-                        state.selectedIbadahTab == IbadahTab.SUNNAH
-        ) {
-            item {
-                SunnahRoutineSection(
-                        items = state.sunnahItems,
-                        onRequestConfirmSunnah = { item -> pendingConfirmSunnah = item }
-                )
+            IbadahTab.TILAWAH_DZIKIR -> {
+                item {
+                    DailyTilawahCard(
+                            state = state,
+                            onToggleComplete = onToggleTilawahComplete,
+                            onOpenMushaf = onOpenMushaf
+                    )
+                }
+                item { EveningAdhkarCard(state = state, onTapTasbih = onTapTasbih) }
             }
-        }
-
-        if (state.selectedIbadahTab == IbadahTab.FARDHU ||
-                        state.selectedIbadahTab == IbadahTab.TILAWAH_DZIKIR
-        ) {
-            item { DailyTilawahCard(state = state, onToggleComplete = onToggleTilawahComplete) }
-            item { EveningAdhkarCard(state = state, onTapTasbih = onTapTasbih) }
         }
     }
 }
@@ -874,7 +880,11 @@ private fun SunnahGridCard(item: SunnahItem, onClick: () -> Unit, modifier: Modi
 }
 
 @Composable
-private fun DailyTilawahCard(state: RuhRagaUiState, onToggleComplete: () -> Unit) {
+private fun DailyTilawahCard(
+        state: RuhRagaUiState,
+        onToggleComplete: () -> Unit,
+        onOpenMushaf: (MushafMode) -> Unit
+) {
     val t = state.tilawah
     Column(
             modifier =
@@ -984,6 +994,66 @@ private fun DailyTilawahCard(state: RuhRagaUiState, onToggleComplete: () -> Unit
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary)
             )
+        }
+
+        if (t.bookmarkedPage != null) {
+            Text(
+                    text = "Bookmark tersimpan di Halaman ${t.bookmarkedPage}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                    onClick = { onOpenMushaf(MushafMode.QIROAH) },
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors =
+                            ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                    contentColor = MaterialTheme.colorScheme.primary
+                            ),
+                    contentPadding = PaddingValues(horizontal = 10.dp)
+            ) {
+                Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                        text = "Buka Qiroah",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            OutlinedButton(
+                    onClick = { onOpenMushaf(MushafMode.TASMI) },
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp)
+            ) {
+                Icon(
+                        imageVector = Icons.Rounded.RecordVoiceOver,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                        text = "Mulai Tasmi'",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         Button(

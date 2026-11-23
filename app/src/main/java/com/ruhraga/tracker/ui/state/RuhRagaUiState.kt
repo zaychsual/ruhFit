@@ -67,7 +67,8 @@ data class TilawahState(
         val progressPercent: Int = 0,
         val currentPage: Int = 0,
         val totalPages: Int = 604,
-        val isCompletedToday: Boolean = false
+        val isCompletedToday: Boolean = false,
+        val bookmarkedPage: Int? = null
 )
 
 data class TasbihState(

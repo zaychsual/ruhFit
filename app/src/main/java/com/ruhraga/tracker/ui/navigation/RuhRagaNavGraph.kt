@@ -18,15 +18,18 @@ import com.ruhraga.tracker.ui.components.RuhRagaTopBar
 import com.ruhraga.tracker.ui.screens.ActiveWorkoutTimerScreen
 import com.ruhraga.tracker.ui.screens.AnalyticsHeatmapScreen
 import com.ruhraga.tracker.ui.screens.IbadahTrackerScreen
+import com.ruhraga.tracker.ui.screens.MushafScreen
 import com.ruhraga.tracker.ui.screens.OnboardingScreen
 import com.ruhraga.tracker.ui.screens.SettingsScreen
 import com.ruhraga.tracker.ui.screens.TodayOverviewScreen
 import com.ruhraga.tracker.ui.screens.WorkoutLoggerScreen
+import com.ruhraga.tracker.ui.state.MushafMode
 import com.ruhraga.tracker.ui.state.RuhRagaViewModel
 
 private const val ROUTE_ONBOARDING = "onboarding"
 private const val ROUTE_ACTIVE_WORKOUT_TIMER = "active_workout_timer"
 private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_MUSHAF_PATTERN = "mushaf/{mode}"
 
 @Composable
 fun RuhRagaApp(viewModel: RuhRagaViewModel = viewModel()) {
@@ -41,7 +44,8 @@ fun RuhRagaApp(viewModel: RuhRagaViewModel = viewModel()) {
     val isFullscreenRoute =
             currentRoute == ROUTE_ACTIVE_WORKOUT_TIMER ||
                     currentRoute == ROUTE_ONBOARDING ||
-                    currentRoute == ROUTE_SETTINGS
+                    currentRoute == ROUTE_SETTINGS ||
+                    currentRoute.startsWith("mushaf")
 
     val topBarSubtitle =
             when (currentRoute) {
@@ -127,7 +131,44 @@ fun RuhRagaApp(viewModel: RuhRagaViewModel = viewModel()) {
                         onTogglePrayerJamaah = viewModel::togglePrayerJamaah,
                         onToggleSunnah = viewModel::toggleSunnahItem,
                         onToggleTilawahComplete = viewModel::toggleTilawahComplete,
+                        onOpenMushaf = { mode -> navController.navigate("mushaf/${mode.name}") },
                         onTapTasbih = viewModel::tapTasbih
+                )
+            }
+
+            composable(ROUTE_MUSHAF_PATTERN) { backStackEntry ->
+                val modeName = backStackEntry.arguments?.getString("mode") ?: MushafMode.QIROAH.name
+                val initialMode =
+                        runCatching { MushafMode.valueOf(modeName) }.getOrDefault(MushafMode.QIROAH)
+                val initialPage =
+                        (if (state.tilawah.currentPage > 0) state.tilawah.currentPage
+                        else state.tilawah.bookmarkedPage ?: 1)
+                                .coerceIn(1, 604)
+
+                MushafScreen(
+                        initialMode = initialMode,
+                        initialPage = initialPage,
+                        bookmarkedPage = state.tilawah.bookmarkedPage,
+                        isTilawahCompletedToday = state.tilawah.isCompletedToday,
+                        isDarkTheme = state.isDarkTheme,
+                        onBack = { navController.popBackStack() },
+                        onPageChanged = { page, surahName, juzNum ->
+                            viewModel.updateMushafProgress(
+                                    pageNumber = page,
+                                    surahName = surahName,
+                                    juzNumber = juzNum,
+                                    markCompletedToday = false
+                            )
+                        },
+                        onToggleBookmark = viewModel::toggleMushafBookmark,
+                        onMarkTilawahComplete = { page, surahName, juzNum ->
+                            viewModel.updateMushafProgress(
+                                    pageNumber = page,
+                                    surahName = surahName,
+                                    juzNumber = juzNum,
+                                    markCompletedToday = true
+                            )
+                        }
                 )
             }
 
