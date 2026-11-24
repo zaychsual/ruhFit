@@ -11,8 +11,12 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         val validActions = setOf(
             Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
-            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_DATE_CHANGED
         )
         if (action !in validActions) return
 
@@ -21,7 +25,13 @@ class BootReceiver : BroadcastReceiver() {
         val adhanSoundEnabled = prefs.getBoolean("adhan_sound_enabled", false)
 
         if (reminderEnabled) {
-            PrayerAlarmScheduler.scheduleDailyPrayers(context, adhanSoundEnabled)
+            PrayerAlarmScheduler.scheduleNextPrayer(
+                context = context,
+                useAdhanSound = adhanSoundEnabled,
+                force = true
+            )
+        } else {
+            PrayerAlarmScheduler.cancelAll(context)
         }
 
         val tahajjudEnabled = prefs.getBoolean("tahajjud_alarm_enabled", false)
@@ -37,6 +47,10 @@ class BootReceiver : BroadcastReceiver() {
                 snoozeCount = snoozeCount,
                 volume = volume
             )
+        } else {
+            TahajjudAlarmScheduler.cancelAll(context)
         }
+
+        AlarmWatchdogWorker.enqueue(context)
     }
 }

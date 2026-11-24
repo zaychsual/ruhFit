@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.ruhraga.tracker.MainActivity
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -15,6 +14,12 @@ object TahajjudAlarmScheduler {
 
     private const val REQUEST_CODE_MAIN = 2001
     private const val REQUEST_CODE_SNOOZE = 2002
+
+    fun buildTriggerIntent(context: Context): Intent {
+        return Intent(context, TahajjudAlarmReceiver::class.java).apply {
+            action = TahajjudAlarmReceiver.ACTION_TRIGGER
+        }
+    }
 
     fun scheduleDaily(
         context: Context,
@@ -35,13 +40,13 @@ object TahajjudAlarmScheduler {
             .toInstant()
             .toEpochMilli()
 
-        val intent = Intent(context, TahajjudAlarmReceiver::class.java).apply {
-            action = TahajjudAlarmReceiver.ACTION_TRIGGER
+        val intent = buildTriggerIntent(context).apply {
             putExtra(TahajjudAlarmReceiver.EXTRA_HOUR, hour)
             putExtra(TahajjudAlarmReceiver.EXTRA_MINUTE, minute)
             putExtra(TahajjudAlarmReceiver.EXTRA_SNOOZE_REMAINING, snoozeCount)
             putExtra(TahajjudAlarmReceiver.EXTRA_SNOOZE_TOTAL, snoozeCount)
             putExtra(TahajjudAlarmReceiver.EXTRA_VOLUME, volume)
+            putExtra(TahajjudAlarmReceiver.EXTRA_TRIGGER_MILLIS, triggerAtMillis)
         }
         scheduleExactOrAllowIdle(context, REQUEST_CODE_MAIN, triggerAtMillis, intent)
     }
@@ -55,13 +60,13 @@ object TahajjudAlarmScheduler {
         volume: Float
     ) {
         val triggerAtMillis = System.currentTimeMillis() + 5 * 60 * 1000L
-        val intent = Intent(context, TahajjudAlarmReceiver::class.java).apply {
-            action = TahajjudAlarmReceiver.ACTION_TRIGGER
+        val intent = buildTriggerIntent(context).apply {
             putExtra(TahajjudAlarmReceiver.EXTRA_HOUR, hour)
             putExtra(TahajjudAlarmReceiver.EXTRA_MINUTE, minute)
             putExtra(TahajjudAlarmReceiver.EXTRA_SNOOZE_REMAINING, snoozeRemaining)
             putExtra(TahajjudAlarmReceiver.EXTRA_SNOOZE_TOTAL, snoozeTotal)
             putExtra(TahajjudAlarmReceiver.EXTRA_VOLUME, volume)
+            putExtra(TahajjudAlarmReceiver.EXTRA_TRIGGER_MILLIS, triggerAtMillis)
         }
         scheduleExactOrAllowIdle(context, REQUEST_CODE_SNOOZE, triggerAtMillis, intent)
     }
@@ -69,7 +74,7 @@ object TahajjudAlarmScheduler {
     fun cancelAll(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         listOf(REQUEST_CODE_MAIN, REQUEST_CODE_SNOOZE).forEach { code ->
-            val intent = Intent(context, TahajjudAlarmReceiver::class.java)
+            val intent = buildTriggerIntent(context)
             val pi = PendingIntent.getBroadcast(
                 context,
                 code,

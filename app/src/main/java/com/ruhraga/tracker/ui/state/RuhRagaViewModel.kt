@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.ruhraga.tracker.audio.WorkoutAlarmPlayer
 import com.ruhraga.tracker.data.RuhRagaStorage
 import com.ruhraga.tracker.data.WorkoutDatabaseHelper
+import com.ruhraga.tracker.prayer.AlarmWatchdogWorker
 import com.ruhraga.tracker.prayer.PrayerAlarmScheduler
 import com.ruhraga.tracker.prayer.PrayerNotificationHelper
 import com.ruhraga.tracker.prayer.PrayerTimeCalculator
@@ -56,6 +57,8 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
     init {
         refreshPrayerSchedule()
         syncAlarmsWithPreferences()
+        syncTahajjudAlarm()
+        AlarmWatchdogWorker.enqueue(getApplication())
         startPrayerCountdownTicker()
         refreshWorkoutFromDb()
     }
@@ -147,6 +150,11 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
                     prayers = updatedPrayers
             )
         }
+    }
+
+    fun rescheduleAlarmsOnResume() {
+        syncAlarmsWithPreferences()
+        syncTahajjudAlarm()
     }
 
     private fun syncAlarmsWithPreferences() {

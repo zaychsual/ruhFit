@@ -202,6 +202,7 @@ fun RuhRagaApp(viewModel: RuhRagaViewModel = viewModel()) {
                         onAdjustTahajjudSnooze = viewModel::adjustTahajjudSnooze,
                         onChangeTahajjudVolume = viewModel::setTahajjudAlarmVolume,
                         onToggleAlarmPreview = viewModel::toggleAlarmPreview,
+                        onRescheduleAlarms = viewModel::rescheduleAlarmsOnResume,
                         onAddMasterWorkout = { name, sets, reps ->
                             viewModel.addWorkoutPlanItem(name, sets, reps, isMaster = true)
                         },

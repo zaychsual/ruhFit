@@ -88,6 +88,7 @@ fun SettingsScreen(
     onToggleAlarmPreview: () -> Unit,
     onAddMasterWorkout: (String, Int, Int) -> Unit,
     onRemoveMasterWorkout: (String) -> Unit,
+    onRescheduleAlarms: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -141,7 +142,7 @@ fun SettingsScreen(
                 )
             }
             item {
-                BackgroundReliabilityCard()
+                BackgroundReliabilityCard(onRescheduleAlarms = onRescheduleAlarms)
             }
             item {
                 TahajjudAlarmSettingsCard(
@@ -275,7 +276,7 @@ private fun PrayerNotificationSettingsCard(
 }
 
 @Composable
-private fun BackgroundReliabilityCard() {
+private fun BackgroundReliabilityCard(onRescheduleAlarms: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -298,6 +299,7 @@ private fun BackgroundReliabilityCard() {
             if (event == Lifecycle.Event.ON_RESUME) {
                 exactAlarmGranted = checkExactAlarm()
                 ignoringBattery = checkIgnoringBattery()
+                onRescheduleAlarms()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -369,11 +371,17 @@ private fun BackgroundReliabilityCard() {
             subtitle = if (ignoringBattery) {
                 "Tidak dibatasi — tetap aktif di background"
             } else {
-                "Dibatasi sistem — pilih Ruh Fit lalu set Tidak Dibatasi"
+                "Dibatasi sistem — izinkan Ruh Fit bebas optimasi baterai"
             },
             isGranted = ignoringBattery,
             actionLabel = "Atur",
             onActionClick = {
+                val directIntent = Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
                 val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -383,10 +391,33 @@ private fun BackgroundReliabilityCard() {
                 ).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                runCatching { context.startActivity(batteryIntent) }
-                    .onFailure { runCatching { context.startActivity(fallbackIntent) } }
+                runCatching { context.startActivity(directIntent) }
+                    .onFailure {
+                        runCatching { context.startActivity(batteryIntent) }
+                            .onFailure { runCatching { context.startActivity(fallbackIntent) } }
+                    }
             }
         )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "Panduan Anti-Freeze OEM (TECNO HiOS / Infinix / Xiaomi / OPPO / Vivo)",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "• TECNO/Infinix (HiOS): Buka Phone Master / Pengaturan > Manajemen Aplikasi > Ruh Fit > matikan Pembekuan Aplikasi (App Freeze) & aktifkan Auto-start.\n• Xiaomi/OPPO/Vivo: Aktifkan Mulai Otomatis (Autostart) dan set Baterai ke Tanpa Pembatasan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

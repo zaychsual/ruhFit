@@ -76,6 +76,7 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
 
     debugImplementation(libs.androidx.ui.tooling)
