@@ -66,17 +66,12 @@ object PrayerNotificationHelper {
         useAdhanSound: Boolean,
         triggerMillis: Long = System.currentTimeMillis()
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
+        if (!hasPostNotificationPermission(context)) return
 
         ensureChannels(context)
 
-        val channelId = if (useAdhanSound) CHANNEL_ADHAN_FG else CHANNEL_REMINDER
+        // Standard non-FGS notifications must use CHANNEL_REMINDER so they retain sound & vibration.
+        val channelId = CHANNEL_REMINDER
         val notification = buildPrayerNotification(
             context = context,
             channelId = channelId,
@@ -88,6 +83,43 @@ object PrayerNotificationHelper {
         )
 
         NotificationManagerCompat.from(context).notify(prayerId.hashCode(), notification)
+    }
+
+    fun showTahajjudFallbackNotification(
+        context: Context,
+        hour: Int,
+        minute: Int,
+        triggerMillis: Long = System.currentTimeMillis()
+    ) {
+        if (!hasPostNotificationPermission(context)) return
+
+        ensureChannels(context)
+
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            2103,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val timeFormatted = "%02d:%02d".format(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+        val effectiveWhen = PrayerAlarmPolicy.clampNotificationWhen(triggerMillis)
+        val notification = NotificationCompat.Builder(context, CHANNEL_REMINDER)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("Waktunya Shalat Malam ($timeFormatted)")
+            .setContentText("Bangun untuk Tahajjud & bermunajat kepada Allah.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setWhen(effectiveWhen)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(TahajjudAlarmReceiver.NOTIFICATION_ID, notification)
     }
 
     fun buildPrayerNotification(
@@ -109,11 +141,12 @@ object PrayerNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val effectiveWhen = if (triggerMillis > 0L) triggerMillis else System.currentTimeMillis()
+        val displayName = PrayerAlarmPolicy.displayPrayerNameAtMillis(prayerName, triggerMillis)
+        val effectiveWhen = PrayerAlarmPolicy.clampNotificationWhen(triggerMillis)
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Waktu Shalat $prayerName ($prayerTime)")
-            .setContentText("Mari tunaikan shalat $prayerName tepat waktu. Ruh Fit terjaga.")
+            .setContentTitle("Waktu Shalat $displayName ($prayerTime)")
+            .setContentText("Mari tunaikan shalat $displayName tepat waktu. Ruh Fit terjaga.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -128,5 +161,13 @@ object PrayerNotificationHelper {
         }
 
         return builder.build()
+    }
+
+    private fun hasPostNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
     }
 }

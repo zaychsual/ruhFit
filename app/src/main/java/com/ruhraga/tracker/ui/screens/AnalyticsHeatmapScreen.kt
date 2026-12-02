@@ -42,8 +42,10 @@ import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,12 +64,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ruhraga.tracker.ui.components.BackdateActivitySheet
 import com.ruhraga.tracker.ui.state.AnalyticsPeriod
+import com.ruhraga.tracker.ui.state.BackdateActivityDraft
 import com.ruhraga.tracker.ui.state.DailyActivityResume
 import com.ruhraga.tracker.ui.state.DayMatrixStatus
 import com.ruhraga.tracker.ui.state.MatrixDayCell
 import com.ruhraga.tracker.ui.state.MilestoneItem
 import com.ruhraga.tracker.ui.state.RuhRagaUiState
+import com.ruhraga.tracker.ui.state.buildCalendarGridSlots
 import com.ruhraga.tracker.ui.theme.RuhRagaTextStyles
 import com.ruhraga.tracker.ui.theme.RuhRagaTheme
 import java.time.LocalDate
@@ -83,12 +88,24 @@ fun AnalyticsHeatmapScreen(
     onNavigateMonth: (Long) -> Unit = {},
     onLongClickDay: (Int) -> Unit = {},
     onDismissResume: () -> Unit = {},
+    onOpenBackdate: (Int) -> Unit = {},
+    onSaveBackdate: (BackdateActivityDraft) -> Unit = {},
+    onDismissBackdate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     state.selectedDayResume?.let { resume ->
         DayActivityResumeSheet(
             resume = resume,
-            onDismiss = onDismissResume
+            onDismiss = onDismissResume,
+            onEditActivity = { onOpenBackdate(resume.date.dayOfMonth) }
+        )
+    }
+
+    state.backdateDraft?.let { draft ->
+        BackdateActivitySheet(
+            draft = draft,
+            onDismiss = onDismissBackdate,
+            onSave = onSaveBackdate
         )
     }
 
@@ -125,7 +142,8 @@ fun AnalyticsHeatmapScreen(
                 selectedDay = state.selectedMatrixDay,
                 onSelectDay = onSelectMatrixDay,
                 onLongClickDay = onLongClickDay,
-                onNavigateMonth = onNavigateMonth
+                onNavigateMonth = onNavigateMonth,
+                onOpenBackdate = onOpenBackdate
             )
         }
         item {
@@ -227,17 +245,15 @@ private fun PeriodSegmentedControl(
 
 @Composable
 private fun TotalConsistencyCard(state: RuhRagaUiState) {
-    val consistency = when (state.selectedPeriod) {
-        AnalyticsPeriod.THIS_WEEK -> state.weeklySuccessPercent
-        AnalyticsPeriod.THIS_MONTH, AnalyticsPeriod.ALL_LOG -> state.totalConsistencyPercent
-    }
-    val ruhPct = when (state.selectedPeriod) {
-        AnalyticsPeriod.THIS_WEEK -> state.ruhCompletionPercent
-        AnalyticsPeriod.THIS_MONTH, AnalyticsPeriod.ALL_LOG -> state.avgRuhPercent
-    }
-    val ragaPct = when (state.selectedPeriod) {
-        AnalyticsPeriod.THIS_WEEK -> state.ragaCompletionPercent
-        AnalyticsPeriod.THIS_MONTH, AnalyticsPeriod.ALL_LOG -> state.avgRagaPercent
+    val summary = state.periodSummary(state.selectedPeriod)
+    val consistency = summary.consistencyPercent
+    val ruhPct = summary.ruhPercent
+    val ragaPct = summary.ragaPercent
+
+    val periodContextLabel = when (state.selectedPeriod) {
+        AnalyticsPeriod.THIS_WEEK -> "Rata-rata 7 Hari Terakhir"
+        AnalyticsPeriod.THIS_MONTH -> "Rata-rata Bulan Ini"
+        AnalyticsPeriod.ALL_LOG -> "Rata-rata Semua Log"
     }
 
     val statusText = when {
@@ -266,10 +282,12 @@ private fun TotalConsistencyCard(state: RuhRagaUiState) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "TOTAL CONSISTENCY",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = periodContextLabel.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -285,7 +303,7 @@ private fun TotalConsistencyCard(state: RuhRagaUiState) {
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "${state.activeLoggedDaysCount} hari aktif",
+                    text = "${summary.activeDaysCount} hari aktif",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -349,7 +367,7 @@ private fun TotalConsistencyCard(state: RuhRagaUiState) {
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Ruh: $ruhPct%",
+                    text = "Ruh (${state.selectedPeriod.label}): $ruhPct%",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -363,11 +381,32 @@ private fun TotalConsistencyCard(state: RuhRagaUiState) {
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Raga: $ragaPct%",
+                    text = "Raga (${state.selectedPeriod.label}): $ragaPct%",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Progres Hari Ini",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Ruh ${state.ruhCompletionPercent}% · Raga ${state.ragaCompletionPercent}%",
+                style = RuhRagaTextStyles.TabularBodyMd.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -526,7 +565,8 @@ private fun DualDisciplineMatrixCard(
     selectedDay: Int,
     onSelectDay: (Int) -> Unit,
     onLongClickDay: (Int) -> Unit,
-    onNavigateMonth: (Long) -> Unit
+    onNavigateMonth: (Long) -> Unit,
+    onOpenBackdate: (Int) -> Unit
 ) {
     val today = LocalDate.now()
     val isCurrentMonth = displayedMonth == YearMonth.from(today)
@@ -684,11 +724,32 @@ private fun DualDisciplineMatrixCard(
                     color = MaterialTheme.colorScheme.secondary
                 )
             }
-            Text(
-                text = activeCell.summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            val selectedDate = displayedMonth.atDay(activeCell.day.coerceIn(1, displayedMonth.lengthOfMonth()))
+            val canEditSelected = !selectedDate.isAfter(today)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = activeCell.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (canEditSelected) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    TextButton(
+                        onClick = { onOpenBackdate(activeCell.day) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Catat / Edit",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
+            }
         }
 
         Row(
@@ -709,70 +770,85 @@ private fun DualDisciplineMatrixCard(
             }
         }
 
+        val gridSlots = remember(days, displayedMonth) {
+            buildCalendarGridSlots(days, displayedMonth)
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            days.chunked(7).forEach { weekRow ->
+            gridSlots.chunked(7).forEach { weekRow ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     weekRow.forEach { cell ->
-                        val isSelected = cell.day == selectedDay
-                        val cellModifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .let { base ->
-                                when (cell.status) {
-                                    DayMatrixStatus.PERFECT_DUAL -> base.background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                                RuhRagaTheme.extendedColors.ragaVibrantOrange.copy(alpha = 0.85f)
+                        if (cell == null) {
+                            Spacer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                            )
+                        } else {
+                            val isSelected = cell.day == selectedDay
+                            val cellDate = displayedMonth.atDay(cell.day.coerceIn(1, displayedMonth.lengthOfMonth()))
+                            val canEditCell = !cellDate.isAfter(today)
+                            val cellModifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .let { base ->
+                                    when (cell.status) {
+                                        DayMatrixStatus.PERFECT_DUAL -> base.background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                                    RuhRagaTheme.extendedColors.ragaVibrantOrange.copy(alpha = 0.85f)
+                                                )
                                             )
                                         )
-                                    )
-                                    DayMatrixStatus.RUH_ONLY -> base.background(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                    )
-                                    DayMatrixStatus.RAGA_ONLY -> base.background(
-                                        RuhRagaTheme.extendedColors.ragaVibrantOrange.copy(alpha = 0.38f)
-                                    )
-                                    DayMatrixStatus.REST -> base.background(
-                                        MaterialTheme.colorScheme.surfaceContainerLow
-                                    )
+                                        DayMatrixStatus.RUH_ONLY -> base.background(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                        )
+                                        DayMatrixStatus.RAGA_ONLY -> base.background(
+                                            RuhRagaTheme.extendedColors.ragaVibrantOrange.copy(alpha = 0.38f)
+                                        )
+                                        DayMatrixStatus.REST -> base.background(
+                                            MaterialTheme.colorScheme.surfaceContainerLow
+                                        )
+                                    }
                                 }
-                            }
-                            .then(
-                                if (isSelected) Modifier.border(
-                                    2.dp,
-                                    MaterialTheme.colorScheme.primary,
-                                    RoundedCornerShape(10.dp)
-                                ) else Modifier
-                            )
-                            .combinedClickable(
-                                onClick = { onSelectDay(cell.day) },
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLongClickDay(cell.day)
-                                }
-                            )
+                                .then(
+                                    if (isSelected) Modifier.border(
+                                        2.dp,
+                                        MaterialTheme.colorScheme.primary,
+                                        RoundedCornerShape(10.dp)
+                                    ) else Modifier
+                                )
+                                .combinedClickable(
+                                    onClick = { onSelectDay(cell.day) },
+                                    onLongClick = if (canEditCell) {
+                                        {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onLongClickDay(cell.day)
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                )
 
-                        Box(
-                            modifier = cellModifier,
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${cell.day}",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (isSelected || cell.status == DayMatrixStatus.PERFECT_DUAL) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (cell.status == DayMatrixStatus.PERFECT_DUAL) MaterialTheme.colorScheme.onPrimary
-                                else MaterialTheme.colorScheme.onSurface
-                            )
+                            Box(
+                                modifier = cellModifier,
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${cell.day}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected || cell.status == DayMatrixStatus.PERFECT_DUAL) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (cell.status == DayMatrixStatus.PERFECT_DUAL) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
-                    }
-                    repeat(7 - weekRow.size) {
-                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -800,7 +876,8 @@ private fun DualDisciplineMatrixCard(
 @Composable
 private fun DayActivityResumeSheet(
     resume: DailyActivityResume,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onEditActivity: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val dateFormatted = resume.date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale("id", "ID")))
@@ -872,7 +949,8 @@ private fun DayActivityResumeSheet(
                 } else {
                     if (resume.completedPrayers.isNotEmpty()) {
                         val prayersLine = resume.completedPrayers.joinToString(", ") { (name, jamaah) ->
-                            if (jamaah) "$name (Jama'ah)" else name
+                            val displayName = com.ruhraga.tracker.prayer.PrayerAlarmPolicy.displayPrayerName(name, resume.date)
+                            if (jamaah) "$displayName (Jama'ah)" else displayName
                         }
                         Text(
                             text = "Shalat: $prayersLine",
@@ -947,6 +1025,15 @@ private fun DayActivityResumeSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+            }
+
+            if (!resume.date.isAfter(LocalDate.now())) {
+                Button(
+                    onClick = onEditActivity,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Catat / Edit Aktivitas")
                 }
             }
 

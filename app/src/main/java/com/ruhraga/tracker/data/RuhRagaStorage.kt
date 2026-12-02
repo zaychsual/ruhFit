@@ -1,9 +1,11 @@
 package com.ruhraga.tracker.data
 
 import android.content.Context
+import com.ruhraga.tracker.ui.state.BackdateActivityDraft
 import com.ruhraga.tracker.ui.state.CardioMode
 import com.ruhraga.tracker.ui.state.CustomWorkoutItem
 import com.ruhraga.tracker.ui.state.DailyActivityResume
+import com.ruhraga.tracker.ui.state.DailyMetricsCalculator
 import com.ruhraga.tracker.ui.state.DayMatrixStatus
 import com.ruhraga.tracker.ui.state.ExerciseCategory
 import com.ruhraga.tracker.ui.state.MatrixDayCell
@@ -30,8 +32,136 @@ class RuhRagaStorage(context: Context) {
         val monthKey = "matrix_${YearMonth.from(date)}"
         val dayKey = "daily_log_$date"
 
+        val matrixArray = serializeMatrixArray(state.matrixDays)
+        val dailyJson = serializeDailyJson(state)
+
+        val globalPlanArray = JSONArray()
+        state.workoutPlan.filter { it.isMaster }.forEach { item ->
+            globalPlanArray.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("name", item.name)
+                    put("sets", item.sets)
+                    put("repsPerSet", item.repsPerSet)
+                }
+            )
+        }
+
+        val editor = prefs.edit()
+            .putString(monthKey, matrixArray.toString())
+            .putString(dayKey, dailyJson.toString())
+            .putString("workout_plan_list", globalPlanArray.toString())
+            .putBoolean("workout_plan_configured", state.isWorkoutPlanConfigured)
+            .putInt("mushaf_bookmark_page", state.tilawah.bookmarkedPage ?: 0)
+        if (state.tilawah.currentPage > 0) {
+            editor.putInt("mushaf_last_page", state.tilawah.currentPage)
+                .putString("mushaf_last_surah", state.tilawah.surahTitle)
+                .putString("mushaf_last_juz", state.tilawah.juzLabel)
+                .putString("mushaf_last_ayat_range", state.tilawah.ayatRange)
+        }
+        editor.apply()
+    }
+
+    fun loadBackdateDraft(
+        date: LocalDate,
+        liveState: RuhRagaUiState,
+        today: LocalDate = LocalDate.now()
+    ): BackdateActivityDraft? {
+        if (date.isAfter(today)) return null
+        val sourceState = if (date == today) {
+            liveState
+        } else {
+            val cleanTemplate = RuhRagaUiState(
+                workoutPlan = liveState.workoutPlan.map { it.copy(isCompletedToday = false) },
+                isWorkoutPlanConfigured = liveState.isWorkoutPlanConfigured,
+                selectedExercise = liveState.selectedExercise,
+                cardioMode = liveState.cardioMode
+            )
+            restoreDailyLog(cleanTemplate, date)
+        }
+
+        return BackdateActivityDraft(
+            date = date,
+            prayers = sourceState.prayers,
+            sunnahItems = sourceState.sunnahItems,
+            tilawahCompleted = sourceState.tilawah.isCompletedToday,
+            workoutPlan = sourceState.workoutPlan,
+            selectedExercise = sourceState.selectedExercise,
+            currentExerciseReps = sourceState.currentExerciseReps,
+            cardioMode = sourceState.cardioMode,
+            cardioDurationMin = sourceState.cardioDurationMin,
+            cardioDistanceKm = sourceState.cardioDistanceKm
+        )
+    }
+
+    fun saveBackdateActivity(
+        draft: BackdateActivityDraft,
+        liveState: RuhRagaUiState,
+        today: LocalDate = LocalDate.now()
+    ): Boolean {
+        if (draft.date.isAfter(today)) return false
+        val safeReps = draft.currentExerciseReps.coerceAtLeast(0)
+        val safeDuration = draft.cardioDurationMin.coerceAtLeast(0)
+        val safeDistance = draft.cardioDistanceKm.coerceAtLeast(0f)
+
+        val cleanTemplate = RuhRagaUiState(
+            workoutPlan = liveState.workoutPlan.map { it.copy(isCompletedToday = false) },
+            isWorkoutPlanConfigured = liveState.isWorkoutPlanConfigured,
+            selectedExercise = draft.selectedExercise,
+            cardioMode = draft.cardioMode
+        )
+        val existingDayState = restoreDailyLog(cleanTemplate, draft.date)
+        val planCompletedReps = draft.workoutPlan.filter { it.isCompletedToday }.sumOf { it.totalReps }
+        val effectiveTotalReps = maxOf(planCompletedReps, safeReps, existingDayState.totalSessionReps)
+
+        val updatedDayState = existingDayState.copy(
+            prayers = draft.prayers,
+            sunnahItems = draft.sunnahItems,
+            tilawah = existingDayState.tilawah.copy(
+                isCompletedToday = draft.tilawahCompleted,
+                progressPercent = if (draft.tilawahCompleted) 100 else 0
+            ),
+            workoutPlan = draft.workoutPlan,
+            selectedExercise = draft.selectedExercise,
+            currentExerciseReps = safeReps,
+            totalSessionReps = effectiveTotalReps,
+            cardioMode = draft.cardioMode,
+            cardioDurationMin = safeDuration,
+            cardioDistanceKm = safeDistance
+        )
+
+        val targetMonth = YearMonth.from(draft.date)
+        val newCell = DailyMetricsCalculator.computeDayCell(
+            day = draft.date.dayOfMonth,
+            prayers = updatedDayState.prayers,
+            sunnahItems = updatedDayState.sunnahItems,
+            tilawahCompleted = updatedDayState.tilawah.isCompletedToday,
+            workoutPlan = updatedDayState.workoutPlan,
+            selectedExercise = updatedDayState.selectedExercise,
+            currentExerciseReps = updatedDayState.currentExerciseReps,
+            totalSessionReps = updatedDayState.totalSessionReps,
+            cardioDurationMin = updatedDayState.cardioDurationMin
+        )
+
+        val updatedMonthCells = loadMatrixForMonth(targetMonth).map { cell ->
+            if (cell.day == draft.date.dayOfMonth) newCell else cell
+        }
+
+        prefs.edit()
+            .putString("matrix_$targetMonth", serializeMatrixArray(updatedMonthCells).toString())
+            .putString("daily_log_${draft.date}", serializeDailyJson(updatedDayState).toString())
+            .apply()
+        return true
+    }
+
+    fun loadHistorySlices(today: LocalDate = LocalDate.now()): Pair<List<MatrixDayCell>, List<MatrixDayCell>> {
+        val currentMonth = YearMonth.from(today)
+        return loadPreviousMonthsCells(currentMonth) to loadPreviousMonthTailCells(today)
+    }
+
+    private fun serializeMatrixArray(cells: List<MatrixDayCell>): JSONArray {
         val matrixArray = JSONArray()
-        state.matrixDays.forEach { cell ->
+        cells.forEach { cell ->
             matrixArray.put(
                 JSONObject().apply {
                     put("day", cell.day)
@@ -43,8 +173,11 @@ class RuhRagaStorage(context: Context) {
                 }
             )
         }
+        return matrixArray
+    }
 
-        val dailyJson = JSONObject().apply {
+    private fun serializeDailyJson(state: RuhRagaUiState): JSONObject {
+        return JSONObject().apply {
             val prayersArray = JSONArray()
             state.prayers.forEach { p ->
                 prayersArray.put(
@@ -129,40 +262,19 @@ class RuhRagaStorage(context: Context) {
             }
             put("workoutPlanDaily", planStatusArray)
         }
-
-        val globalPlanArray = JSONArray()
-        state.workoutPlan.filter { it.isMaster }.forEach { item ->
-            globalPlanArray.put(
-                JSONObject().apply {
-                    put("id", item.id)
-                    put("name", item.name)
-                    put("sets", item.sets)
-                    put("repsPerSet", item.repsPerSet)
-                }
-            )
-        }
-
-        val editor = prefs.edit()
-            .putString(monthKey, matrixArray.toString())
-            .putString(dayKey, dailyJson.toString())
-            .putString("workout_plan_list", globalPlanArray.toString())
-            .putBoolean("workout_plan_configured", state.isWorkoutPlanConfigured)
-            .putInt("mushaf_bookmark_page", state.tilawah.bookmarkedPage ?: 0)
-        if (state.tilawah.currentPage > 0) {
-            editor.putInt("mushaf_last_page", state.tilawah.currentPage)
-                .putString("mushaf_last_surah", state.tilawah.surahTitle)
-                .putString("mushaf_last_juz", state.tilawah.juzLabel)
-                .putString("mushaf_last_ayat_range", state.tilawah.ayatRange)
-        }
-        editor.apply()
     }
 
     fun restoreInto(baseState: RuhRagaUiState, date: LocalDate = LocalDate.now()): RuhRagaUiState {
+        val currentMonth = YearMonth.from(date)
         var result = restoreWorkoutPlan(baseState)
         result = restoreMushafGlobals(result)
-        result = restoreMatrix(result, YearMonth.from(date))
+        result = restoreMatrix(result, currentMonth)
         result = restoreDailyLog(result, date)
-        return result.copy(displayedMatrixDays = result.matrixDays)
+        return result.copy(
+            displayedMatrixDays = result.matrixDays,
+            previousMonthsMatrixDays = loadPreviousMonthsCells(currentMonth),
+            previousMonthTailDays = loadPreviousMonthTailCells(date)
+        )
     }
 
     private fun restoreMushafGlobals(state: RuhRagaUiState): RuhRagaUiState {
@@ -222,22 +334,25 @@ class RuhRagaStorage(context: Context) {
     fun loadDailyActivityResume(
         date: LocalDate,
         workoutPlan: List<CustomWorkoutItem>,
-        matrixCell: MatrixDayCell?
+        matrixCell: MatrixDayCell?,
+        today: LocalDate = LocalDate.now()
     ): DailyActivityResume? {
+        if (date.isAfter(today)) return null
         val raw = prefs.getString("daily_log_$date", null)
-        if (raw == null && (matrixCell == null || matrixCell.status == DayMatrixStatus.REST)) {
-            return null
-        }
-        if (raw == null && matrixCell != null) {
+        if (raw == null) {
             return DailyActivityResume(
                 date = date,
-                ruhPercent = matrixCell.ruhPercent,
-                ragaPercent = matrixCell.ragaPercent,
-                harmonyPercent = matrixCell.completionPercent,
+                ruhPercent = matrixCell?.ruhPercent ?: 0,
+                ragaPercent = matrixCell?.ragaPercent ?: 0,
+                harmonyPercent = matrixCell?.completionPercent ?: 0,
                 completedPrayers = emptyList(),
                 completedSunnah = emptyList(),
                 tilawahDone = false,
-                workoutItems = listOf(matrixCell.summary),
+                workoutItems = if (matrixCell != null && matrixCell.status != DayMatrixStatus.REST) {
+                    listOf(matrixCell.summary)
+                } else {
+                    emptyList()
+                },
                 totalReps = 0,
                 cardioSummary = null
             )
@@ -350,18 +465,44 @@ class RuhRagaStorage(context: Context) {
     }
 
     private fun restoreMatrix(state: RuhRagaUiState, yearMonth: YearMonth): RuhRagaUiState {
-        val raw = prefs.getString("matrix_$yearMonth", null) ?: return state
+        val loadedMap = loadMatrixCellsForMonth(yearMonth).associateBy { it.day }
+        if (loadedMap.isEmpty()) return state
+        val merged = state.matrixDays.map { cell -> loadedMap[cell.day] ?: cell }
+        return state.copy(matrixDays = merged)
+    }
+
+    private fun loadPreviousMonthsCells(currentMonth: YearMonth): List<MatrixDayCell> {
+        return prefs.all.keys
+            .asSequence()
+            .filter { it.startsWith("matrix_") }
+            .mapNotNull { key ->
+                runCatching { YearMonth.parse(key.removePrefix("matrix_")) }.getOrNull()
+            }
+            .filter { it != currentMonth }
+            .sorted()
+            .flatMap { ym -> loadMatrixCellsForMonth(ym).asSequence() }
+            .toList()
+    }
+
+    private fun loadPreviousMonthTailCells(today: LocalDate): List<MatrixDayCell> {
+        val neededFromPrevMonth = 7 - today.dayOfMonth
+        if (neededFromPrevMonth <= 0) return emptyList()
+        val prevMonth = YearMonth.from(today).minusMonths(1)
+        val startDayPrev = prevMonth.lengthOfMonth() - neededFromPrevMonth + 1
+        return loadMatrixCellsForMonth(prevMonth).filter { it.day >= startDayPrev }
+    }
+
+    private fun loadMatrixCellsForMonth(yearMonth: YearMonth): List<MatrixDayCell> {
+        val raw = prefs.getString("matrix_$yearMonth", null) ?: return emptyList()
         return try {
             val array = JSONArray(raw)
-            val loadedMap = mutableMapOf<Int, MatrixDayCell>()
-            for (i in 0 until array.length()) {
+            (0 until array.length()).map { i ->
                 val obj = array.getJSONObject(i)
-                val day = obj.getInt("day")
                 val status = runCatching {
                     DayMatrixStatus.valueOf(obj.getString("status"))
                 }.getOrDefault(DayMatrixStatus.REST)
-                loadedMap[day] = MatrixDayCell(
-                    day = day,
+                MatrixDayCell(
+                    day = obj.getInt("day"),
                     status = status,
                     ruhPercent = obj.optInt("ruhPercent", 0),
                     ragaPercent = obj.optInt("ragaPercent", 0),
@@ -369,10 +510,8 @@ class RuhRagaStorage(context: Context) {
                     summary = obj.optString("summary", "Belum ada aktivitas tercatat")
                 )
             }
-            val merged = state.matrixDays.map { cell -> loadedMap[cell.day] ?: cell }
-            state.copy(matrixDays = merged)
         } catch (_: Exception) {
-            state
+            emptyList()
         }
     }
 

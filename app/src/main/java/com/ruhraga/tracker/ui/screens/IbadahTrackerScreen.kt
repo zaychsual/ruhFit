@@ -87,7 +87,7 @@ fun IbadahTrackerScreen(
         onOpenMushaf: (MushafMode) -> Unit = {},
         onTapTasbih: () -> Unit,
         onToggleTahajjudAlarm: () -> Unit = {},
-        onAdjustTahajjudTime: (Int, Int) -> Unit = { _, _ -> },
+        onSetTahajjudTime: (Int, Int) -> Unit = { _, _ -> },
         onAdjustTahajjudSnooze: (Int) -> Unit = {},
         onChangeTahajjudVolume: (Float) -> Unit = {},
         onToggleAlarmPreview: () -> Unit = {},
@@ -494,7 +494,7 @@ private fun PrayerTrackerCard(
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                                text = prayer.name,
+                                text = com.ruhraga.tracker.prayer.PrayerAlarmPolicy.displayPrayerName(prayer.name),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = if (prayer.isAvailable) MaterialTheme.colorScheme.onSurface
                                 else MaterialTheme.colorScheme.onSurfaceVariant
@@ -719,7 +719,7 @@ private fun PrayerTrackerCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                        text = "Tandai ${prayer.name} Sudah Shalat",
+                        text = "Tandai ${com.ruhraga.tracker.prayer.PrayerAlarmPolicy.displayPrayerName(prayer.name)} Sudah Shalat",
                         style = MaterialTheme.typography.labelLarge
                 )
             }
@@ -1090,6 +1090,7 @@ private fun DailyTilawahCard(
 @Composable
 private fun EveningAdhkarCard(state: RuhRagaUiState, onTapTasbih: () -> Unit) {
     val tasbih = state.tasbih
+    val haptic = LocalHapticFeedback.current
     Column(
             modifier =
                     Modifier.fillMaxWidth()
@@ -1184,7 +1185,15 @@ private fun EveningAdhkarCard(state: RuhRagaUiState, onTapTasbih: () -> Unit) {
                         Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .clickable(onClick = onTapTasbih)
+                                .clickable {
+                                    if (state.adhkarHapticEnabled) {
+                                        haptic.performHapticFeedback(
+                                            if (tasbih.isPhaseCompletionTap()) HapticFeedbackType.LongPress
+                                            else HapticFeedbackType.TextHandleMove
+                                        )
+                                    }
+                                    onTapTasbih()
+                                }
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -1216,7 +1225,11 @@ private fun EveningAdhkarCard(state: RuhRagaUiState, onTapTasbih: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                            text = "Haptic pulse feedback enabled",
+                            text = if (state.adhkarHapticEnabled) {
+                                "Haptic pulse feedback enabled"
+                            } else {
+                                "Haptic pulse feedback disabled"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1302,7 +1315,7 @@ private fun TasbihPhasePill(
 private fun TahajjudAlarmConfigCard(
         state: RuhRagaUiState,
         onToggleAlarm: () -> Unit,
-        onAdjustTime: (Int, Int) -> Unit,
+        onSetTime: (Int, Int) -> Unit,
         onAdjustSnooze: (Int) -> Unit,
         onVolumeChange: (Float) -> Unit,
         onTogglePreview: () -> Unit
@@ -1368,32 +1381,13 @@ private fun TahajjudAlarmConfigCard(
             )
         }
 
-        Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TahajjudStepperBox(
-                    label = "Jam",
-                    valueText = "%02d".format(state.tahajjudAlarmHour),
-                    onMinus = { onAdjustTime(-1, 0) },
-                    onPlus = { onAdjustTime(1, 0) },
-                    modifier = Modifier.weight(1f)
-            )
-            TahajjudStepperBox(
-                    label = "Menit",
-                    valueText = "%02d".format(state.tahajjudAlarmMinute),
-                    onMinus = { onAdjustTime(0, -5) },
-                    onPlus = { onAdjustTime(0, 5) },
-                    modifier = Modifier.weight(1f)
-            )
-            TahajjudStepperBox(
-                    label = "Snooze (5m)",
-                    valueText = "${state.tahajjudSnoozeCount}x",
-                    onMinus = { onAdjustSnooze(-1) },
-                    onPlus = { onAdjustSnooze(1) },
-                    modifier = Modifier.weight(1.1f)
-            )
-        }
+        com.ruhraga.tracker.ui.components.TahajjudTimeAndSnoozeRow(
+                hour = state.tahajjudAlarmHour,
+                minute = state.tahajjudAlarmMinute,
+                snoozeCount = state.tahajjudSnoozeCount,
+                onSetTime = onSetTime,
+                onAdjustSnooze = onAdjustSnooze
+        )
 
         Column(
                 modifier =
@@ -1544,7 +1538,7 @@ private fun PrayerConfirmationDialog(
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = {
                 Text(
-                        text = "Konfirmasi Shalat ${prayer.name}",
+                        text = "Konfirmasi Shalat ${com.ruhraga.tracker.prayer.PrayerAlarmPolicy.displayPrayerName(prayer.name)}",
                         style = MaterialTheme.typography.titleLarge
                 )
             },

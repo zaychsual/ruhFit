@@ -10,7 +10,9 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -22,6 +24,8 @@ class PrayerAudioForegroundService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var autoStopRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -53,7 +57,20 @@ class PrayerAudioForegroundService : Service() {
                     triggerMillis = triggerMillis
                 )
                 promoteToForeground(TahajjudAlarmReceiver.NOTIFICATION_ID, notification)
-                startAudioPlayback(rawResId = R.raw.electric_eel, volume = volume)
+                startAudioPlayback(
+                    rawResId = R.raw.electric_eel,
+                    volume = volume,
+                    looping = true,
+                    maxDurationMs = TAHAJJUD_MAX_PLAY_MS,
+                    onFallbackNotification = {
+                        PrayerNotificationHelper.showTahajjudFallbackNotification(
+                            context = this,
+                            hour = hour,
+                            minute = minute,
+                            triggerMillis = triggerMillis
+                        )
+                    }
+                )
             }
 
             ACTION_PLAY_PRAYER_ADHAN -> {
@@ -80,7 +97,22 @@ class PrayerAudioForegroundService : Service() {
                     stopIntent = stopPendingIntent
                 )
                 promoteToForeground(ADHAN_NOTIFICATION_ID, notification)
-                startAudioPlayback(rawResId = R.raw.azan, volume = 1.0f)
+                startAudioPlayback(
+                    rawResId = R.raw.azan,
+                    volume = 1.0f,
+                    looping = false,
+                    maxDurationMs = WAKELOCK_TIMEOUT_MS,
+                    onFallbackNotification = {
+                        PrayerNotificationHelper.showPrayerNotification(
+                            context = this,
+                            prayerId = prayerId,
+                            prayerName = prayerName,
+                            prayerTime = prayerTime,
+                            useAdhanSound = false,
+                            triggerMillis = triggerMillis
+                        )
+                    }
+                )
             }
 
             else -> {
@@ -114,7 +146,13 @@ class PrayerAudioForegroundService : Service() {
         }
     }
 
-    private fun startAudioPlayback(rawResId: Int, volume: Float) {
+    private fun startAudioPlayback(
+        rawResId: Int,
+        volume: Float,
+        looping: Boolean,
+        maxDurationMs: Long,
+        onFallbackNotification: (() -> Unit)? = null
+    ) {
         releaseAudioResources()
         acquireWakeLock()
         requestAlarmAudioFocus()
@@ -131,11 +169,13 @@ class PrayerAudioForegroundService : Service() {
                 val afd = resources.openRawResourceFd(rawResId)
                 setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                 afd.close()
+                isLooping = looping
                 setVolume(clampedVolume, clampedVolume)
                 setOnCompletionListener {
                     stopPlaybackAndService()
                 }
                 setOnErrorListener { _, _, _ ->
+                    onFallbackNotification?.invoke()
                     stopPlaybackAndService()
                     true
                 }
@@ -143,7 +183,17 @@ class PrayerAudioForegroundService : Service() {
                 start()
             }
             mediaPlayer = player
+
+            if (looping && maxDurationMs > 0L) {
+                val stopTask = Runnable {
+                    onFallbackNotification?.invoke()
+                    stopPlaybackAndService()
+                }
+                autoStopRunnable = stopTask
+                mainHandler.postDelayed(stopTask, maxDurationMs)
+            }
         } catch (_: Exception) {
+            onFallbackNotification?.invoke()
             stopPlaybackAndService()
         }
     }
@@ -177,6 +227,9 @@ class PrayerAudioForegroundService : Service() {
     }
 
     private fun releaseAudioResources() {
+        autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoStopRunnable = null
+
         try {
             mediaPlayer?.let { player ->
                 if (player.isPlaying) {
@@ -241,7 +294,7 @@ class PrayerAudioForegroundService : Service() {
         )
 
         val timeFormatted = "%02d:%02d".format(hour, minute)
-        val effectiveWhen = if (triggerMillis > 0L) triggerMillis else System.currentTimeMillis()
+        val effectiveWhen = PrayerAlarmPolicy.clampNotificationWhen(triggerMillis)
         val builder = NotificationCompat.Builder(this, PrayerNotificationHelper.CHANNEL_TAHAJJUD_FG)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Waktunya Shalat Malam ($timeFormatted)")
@@ -282,6 +335,7 @@ class PrayerAudioForegroundService : Service() {
         const val EXTRA_TRIGGER_MILLIS = "extra_trigger_millis"
         private const val ADHAN_NOTIFICATION_ID = 2024
         private const val REQUEST_CODE_STOP_ADHAN = 2105
+        private const val TAHAJJUD_MAX_PLAY_MS = 60 * 1000L
         private const val WAKELOCK_TIMEOUT_MS = 3 * 60 * 1000L
 
         fun stop(context: Context) {

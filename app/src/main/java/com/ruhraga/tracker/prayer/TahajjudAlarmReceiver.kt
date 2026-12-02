@@ -47,32 +47,57 @@ class TahajjudAlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        val isSnoozeFire = snoozeRemaining < snoozeTotal
-        val triggerDate = PrayerAlarmPolicy.triggerDateFromMillis(triggerMillis)
-        val dedupKey = PrayerAlarmPolicy.buildDedupKey("tahajjud", triggerDate)
-        val alreadyFired = !isSnoozeFire && prefs.getBoolean(dedupKey, false)
+        val fireWindow = PrayerAlarmPolicy.evaluateFireWindow(triggerMillis)
+        if (fireWindow == AlarmFireWindow.EARLY) {
+            // Do not mark dedupKey on early misfire; reschedule to the proper target time.
+            TahajjudAlarmScheduler.scheduleDaily(context, hour, minute, snoozeTotal, volume, force = true)
+            return
+        }
 
-        if (!alreadyFired) {
-            if (!isSnoozeFire) {
-                prefs.edit().putBoolean(dedupKey, true).apply()
-            }
+        if (fireWindow != AlarmFireWindow.EXPIRED) {
+            val isSnoozeFire = snoozeRemaining < snoozeTotal
+            val triggerDate = PrayerAlarmPolicy.triggerDateFromMillis(triggerMillis)
+            val dedupKey = PrayerAlarmPolicy.buildDedupKey("tahajjud", triggerDate)
+            val alreadyFired = !isSnoozeFire && prefs.getBoolean(dedupKey, false)
 
-            if (!PrayerAlarmPolicy.isStaleAlarm(triggerMillis)) {
-                val serviceIntent = Intent(context, PrayerAudioForegroundService::class.java).apply {
-                    action = PrayerAudioForegroundService.ACTION_PLAY_TAHAJJUD
-                    putExtra(EXTRA_HOUR, hour)
-                    putExtra(EXTRA_MINUTE, minute)
-                    putExtra(EXTRA_SNOOZE_REMAINING, snoozeRemaining)
-                    putExtra(EXTRA_SNOOZE_TOTAL, snoozeTotal)
-                    putExtra(EXTRA_VOLUME, volume)
-                    putExtra(PrayerAudioForegroundService.EXTRA_TRIGGER_MILLIS, triggerMillis)
+            if (!alreadyFired) {
+                if (!isSnoozeFire) {
+                    prefs.edit().putBoolean(dedupKey, true).apply()
                 }
-                ContextCompat.startForegroundService(context, serviceIntent)
+
+                if (fireWindow == AlarmFireWindow.ON_TIME) {
+                    val serviceIntent = Intent(context, PrayerAudioForegroundService::class.java).apply {
+                        action = PrayerAudioForegroundService.ACTION_PLAY_TAHAJJUD
+                        putExtra(EXTRA_HOUR, hour)
+                        putExtra(EXTRA_MINUTE, minute)
+                        putExtra(EXTRA_SNOOZE_REMAINING, snoozeRemaining)
+                        putExtra(EXTRA_SNOOZE_TOTAL, snoozeTotal)
+                        putExtra(EXTRA_VOLUME, volume)
+                        putExtra(PrayerAudioForegroundService.EXTRA_TRIGGER_MILLIS, triggerMillis)
+                    }
+                    try {
+                        ContextCompat.startForegroundService(context, serviceIntent)
+                    } catch (_: Exception) {
+                        PrayerNotificationHelper.showTahajjudFallbackNotification(
+                            context = context,
+                            hour = hour,
+                            minute = minute,
+                            triggerMillis = triggerMillis
+                        )
+                    }
+                } else {
+                    PrayerNotificationHelper.showTahajjudFallbackNotification(
+                        context = context,
+                        hour = hour,
+                        minute = minute,
+                        triggerMillis = triggerMillis
+                    )
+                }
             }
         }
 
         // Schedule next day's alarm at the configured time
-        TahajjudAlarmScheduler.scheduleDaily(context, hour, minute, snoozeTotal, volume)
+        TahajjudAlarmScheduler.scheduleDaily(context, hour, minute, snoozeTotal, volume, force = false)
     }
 
     companion object {

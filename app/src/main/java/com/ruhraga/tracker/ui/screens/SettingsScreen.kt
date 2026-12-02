@@ -72,6 +72,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ruhraga.tracker.ui.state.CustomWorkoutItem
 import com.ruhraga.tracker.ui.state.RuhRagaUiState
+import com.ruhraga.tracker.ui.components.TahajjudTimeAndSnoozeRow
 import com.ruhraga.tracker.ui.theme.RuhRagaTextStyles
 import com.ruhraga.tracker.ui.theme.RuhRagaTheme
 
@@ -82,12 +83,13 @@ fun SettingsScreen(
     onToggleReminder: () -> Unit,
     onToggleAdhanSound: () -> Unit,
     onToggleTahajjudAlarm: () -> Unit,
-    onAdjustTahajjudTime: (Int, Int) -> Unit,
+    onSetTahajjudTime: (Int, Int) -> Unit,
     onAdjustTahajjudSnooze: (Int) -> Unit,
     onChangeTahajjudVolume: (Float) -> Unit,
     onToggleAlarmPreview: () -> Unit,
     onAddMasterWorkout: (String, Int, Int) -> Unit,
     onRemoveMasterWorkout: (String) -> Unit,
+    onToggleAdhkarHaptic: (Boolean) -> Unit = {},
     onRescheduleAlarms: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -148,10 +150,16 @@ fun SettingsScreen(
                 TahajjudAlarmSettingsCard(
                     state = state,
                     onToggleAlarm = onToggleTahajjudAlarm,
-                    onAdjustTime = onAdjustTahajjudTime,
+                    onSetTime = onSetTahajjudTime,
                     onAdjustSnooze = onAdjustTahajjudSnooze,
                     onVolumeChange = onChangeTahajjudVolume,
                     onTogglePreview = onToggleAlarmPreview
+                )
+            }
+            item {
+                AdhkarHapticSettingsCard(
+                    enabled = state.adhkarHapticEnabled,
+                    onToggle = onToggleAdhkarHaptic
                 )
             }
             item {
@@ -494,10 +502,48 @@ private fun PermissionStatusRow(
 }
 
 @Composable
+private fun AdhkarHapticSettingsCard(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Haptic Counter Adhkar",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Getaran halus tiap tap dzikir & getar panjang saat target 33x tercapai",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = enabled,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary
+            )
+        )
+    }
+}
+
+@Composable
 private fun TahajjudAlarmSettingsCard(
     state: RuhRagaUiState,
     onToggleAlarm: () -> Unit,
-    onAdjustTime: (Int, Int) -> Unit,
+    onSetTime: (Int, Int) -> Unit,
     onAdjustSnooze: (Int) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onTogglePreview: () -> Unit
@@ -556,32 +602,13 @@ private fun TahajjudAlarmSettingsCard(
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SettingsStepperBox(
-                label = "Jam",
-                valueText = "%02d".format(state.tahajjudAlarmHour),
-                onMinus = { onAdjustTime(-1, 0) },
-                onPlus = { onAdjustTime(1, 0) },
-                modifier = Modifier.weight(1f)
-            )
-            SettingsStepperBox(
-                label = "Menit",
-                valueText = "%02d".format(state.tahajjudAlarmMinute),
-                onMinus = { onAdjustTime(0, -5) },
-                onPlus = { onAdjustTime(0, 5) },
-                modifier = Modifier.weight(1f)
-            )
-            SettingsStepperBox(
-                label = "Snooze (5m)",
-                valueText = "${state.tahajjudSnoozeCount}x",
-                onMinus = { onAdjustSnooze(-1) },
-                onPlus = { onAdjustSnooze(1) },
-                modifier = Modifier.weight(1.1f)
-            )
-        }
+        TahajjudTimeAndSnoozeRow(
+            hour = state.tahajjudAlarmHour,
+            minute = state.tahajjudAlarmMinute,
+            snoozeCount = state.tahajjudSnoozeCount,
+            onSetTime = onSetTime,
+            onAdjustSnooze = onAdjustSnooze
+        )
 
         Column(
             modifier = Modifier

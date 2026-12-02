@@ -23,6 +23,56 @@ enum class CardioMode(val label: String) {
     JUMP_ROPE("Jump Rope")
 }
 
+data class PeriodProgressSummary(
+        val consistencyPercent: Int,
+        val ruhPercent: Int,
+        val ragaPercent: Int,
+        val activeDaysCount: Int
+)
+
+object ProgressCalculator {
+    fun summarizeCells(cells: List<MatrixDayCell>): PeriodProgressSummary {
+        val active = cells.filter { it.status != DayMatrixStatus.REST }
+        if (active.isEmpty()) {
+            return PeriodProgressSummary(
+                    consistencyPercent = 0,
+                    ruhPercent = 0,
+                    ragaPercent = 0,
+                    activeDaysCount = 0
+            )
+        }
+        val avgRuh = active.sumOf { it.ruhPercent } / active.size
+        val avgRaga = active.sumOf { it.ragaPercent } / active.size
+        return PeriodProgressSummary(
+                consistencyPercent = (avgRuh + avgRaga) / 2,
+                ruhPercent = avgRuh,
+                ragaPercent = avgRaga,
+                activeDaysCount = active.size
+        )
+    }
+
+    fun computePeriodSummary(
+            period: AnalyticsPeriod,
+            currentMonthDays: List<MatrixDayCell>,
+            previousMonthsDays: List<MatrixDayCell> = emptyList(),
+            previousMonthTailDays: List<MatrixDayCell> = emptyList(),
+            today: LocalDate = LocalDate.now()
+    ): PeriodProgressSummary {
+        val targetCells =
+                when (period) {
+                    AnalyticsPeriod.THIS_WEEK -> {
+                        val startDay = (today.dayOfMonth - 6).coerceAtLeast(1)
+                        val currentWeekPart =
+                                currentMonthDays.filter { it.day in startDay..today.dayOfMonth }
+                        previousMonthTailDays + currentWeekPart
+                    }
+                    AnalyticsPeriod.THIS_MONTH -> currentMonthDays
+                    AnalyticsPeriod.ALL_LOG -> previousMonthsDays + currentMonthDays
+                }
+        return summarizeCells(targetCells)
+    }
+}
+
 enum class AnalyticsPeriod(val label: String) {
     THIS_MONTH("Bulan Ini"),
     THIS_WEEK("Minggu Ini"),
@@ -92,6 +142,26 @@ data class TasbihState(
                     1 -> alhamdulillah
                     else -> allahuAkbar
                 }
+
+    fun isPhaseCompletionTap(): Boolean =
+            when (activePhaseIndex) {
+                0 -> subhanallah + 1 >= targetPerPhase
+                1 -> alhamdulillah + 1 >= targetPerPhase
+                else -> allahuAkbar < targetPerPhase && allahuAkbar + 1 >= targetPerPhase
+            }
+
+    fun nextState(): TasbihState =
+            when (activePhaseIndex) {
+                0 -> copy(subhanallah = (subhanallah + 1).coerceAtMost(targetPerPhase))
+                1 -> copy(alhamdulillah = (alhamdulillah + 1).coerceAtMost(targetPerPhase))
+                else -> {
+                    if (allahuAkbar < targetPerPhase) {
+                        copy(allahuAkbar = allahuAkbar + 1)
+                    } else {
+                        TasbihState(subhanallah = 0, alhamdulillah = 0, allahuAkbar = 0, targetPerPhase = targetPerPhase)
+                    }
+                }
+            }
 }
 
 data class WorkoutSetItem(
@@ -119,6 +189,113 @@ data class CustomWorkoutItem(
 ) {
     val totalReps: Int
         get() = sets * repsPerSet
+}
+
+data class BackdateActivityDraft(
+        val date: LocalDate,
+        val prayers: List<PrayerItem>,
+        val sunnahItems: List<SunnahItem>,
+        val tilawahCompleted: Boolean,
+        val workoutPlan: List<CustomWorkoutItem>,
+        val selectedExercise: ExerciseCategory,
+        val currentExerciseReps: Int,
+        val cardioMode: CardioMode,
+        val cardioDurationMin: Int,
+        val cardioDistanceKm: Float
+)
+
+object DailyMetricsCalculator {
+    fun computeRuhPercent(
+            completedPrayersCount: Int,
+            totalPrayersCount: Int,
+            tilawahCompleted: Boolean,
+            completedSunnahCount: Int
+    ): Int {
+        val prayerScore =
+                (completedPrayersCount.toFloat() / totalPrayersCount.coerceAtLeast(1)) * 70f
+        val tilawahScore = if (tilawahCompleted) 20f else 0f
+        val sunnahScore = if (completedSunnahCount > 0) 10f else 0f
+        return (prayerScore + tilawahScore + sunnahScore).toInt().coerceIn(0, 100)
+    }
+
+    fun computeRagaPercent(
+            workoutPlan: List<CustomWorkoutItem>,
+            currentExerciseReps: Int,
+            targetExerciseReps: Int,
+            cardioDurationMin: Int
+    ): Int {
+        val planScore =
+                if (workoutPlan.isNotEmpty()) {
+                    val done = workoutPlan.count { it.isCompletedToday }
+                    (done.toFloat() / workoutPlan.size) * 100f
+                } else {
+                    (currentExerciseReps.toFloat() / targetExerciseReps.coerceAtLeast(1)) * 100f
+                }
+        val cardioBonus = if (cardioDurationMin > 0) 15f else 0f
+        return (planScore + cardioBonus).toInt().coerceIn(0, 100)
+    }
+
+    fun computeDayCell(
+            day: Int,
+            prayers: List<PrayerItem>,
+            sunnahItems: List<SunnahItem>,
+            tilawahCompleted: Boolean,
+            workoutPlan: List<CustomWorkoutItem>,
+            selectedExercise: ExerciseCategory,
+            currentExerciseReps: Int,
+            totalSessionReps: Int,
+            cardioDurationMin: Int
+    ): MatrixDayCell {
+        val completedPrayers = prayers.count { it.isCompleted }
+        val completedSunnah = sunnahItems.count { it.isCompleted }
+        val ruhPct =
+                computeRuhPercent(
+                        completedPrayersCount = completedPrayers,
+                        totalPrayersCount = prayers.size,
+                        tilawahCompleted = tilawahCompleted,
+                        completedSunnahCount = completedSunnah
+                )
+        val ragaPct =
+                computeRagaPercent(
+                        workoutPlan = workoutPlan,
+                        currentExerciseReps = currentExerciseReps,
+                        targetExerciseReps = selectedExercise.targetReps,
+                        cardioDurationMin = cardioDurationMin
+                )
+        val hasRuh = completedPrayers > 0 || tilawahCompleted || completedSunnah > 0
+        val hasRaga =
+                workoutPlan.any { it.isCompletedToday } ||
+                        currentExerciseReps > 0 ||
+                        totalSessionReps > 0 ||
+                        cardioDurationMin > 0
+        val status =
+                when {
+                    hasRuh && hasRaga -> DayMatrixStatus.PERFECT_DUAL
+                    hasRuh -> DayMatrixStatus.RUH_ONLY
+                    hasRaga -> DayMatrixStatus.RAGA_ONLY
+                    else -> DayMatrixStatus.REST
+                }
+        val summaryParts = buildList {
+            if (completedPrayers > 0) add("$completedPrayers/5 Shalat")
+            if (tilawahCompleted) add("Tilawah")
+            if (completedSunnah > 0) add("$completedSunnah Sunnah")
+            if (totalSessionReps > 0) add("$totalSessionReps Reps")
+            else if (currentExerciseReps > 0) add("$currentExerciseReps Reps")
+            if (cardioDurationMin > 0) add("${cardioDurationMin}m Cardio")
+        }
+        val summaryText =
+                if (summaryParts.isEmpty()) "Belum ada aktivitas tercatat"
+                else summaryParts.joinToString(", ")
+
+        return MatrixDayCell(
+                day = day,
+                status = status,
+                ruhPercent = ruhPct,
+                ragaPercent = ragaPct,
+                completionPercent = (ruhPct + ragaPct) / 2,
+                summary = summaryText
+        )
+    }
 }
 
 data class DailyActivityResume(
@@ -212,6 +389,7 @@ data class RuhRagaUiState(
         val tahajjudSnoozeCount: Int = 3,
         val tahajjudAlarmVolume: Float = 0.8f,
         val isAlarmPreviewPlaying: Boolean = false,
+        val adhkarHapticEnabled: Boolean = true,
         val cardioMode: CardioMode = CardioMode.RUN,
         val cardioDistanceKm: Float = 0f,
         val cardioDurationMin: Int = 0,
@@ -225,8 +403,11 @@ data class RuhRagaUiState(
         val matrixDays: List<MatrixDayCell> = defaultEmptyMatrixDays(),
         val displayedYearMonth: YearMonth = YearMonth.now(),
         val displayedMatrixDays: List<MatrixDayCell> = defaultEmptyMatrixDays(),
+        val previousMonthsMatrixDays: List<MatrixDayCell> = emptyList(),
+        val previousMonthTailDays: List<MatrixDayCell> = emptyList(),
         val selectedMatrixDay: Int = LocalDate.now().dayOfMonth,
-        val selectedDayResume: DailyActivityResume? = null
+        val selectedDayResume: DailyActivityResume? = null,
+        val backdateDraft: BackdateActivityDraft? = null
 ) {
     val completedPrayersCount: Int
         get() = prayers.count { it.isCompleted }
@@ -235,27 +416,22 @@ data class RuhRagaUiState(
         get() = sunnahItems.count { it.isCompleted }
 
     val ruhCompletionPercent: Int
-        get() {
-            val prayerScore =
-                    (completedPrayersCount.toFloat() / prayers.size.coerceAtLeast(1)) * 70f
-            val tilawahScore = if (tilawah.isCompletedToday) 20f else 0f
-            val sunnahScore = if (completedSunnahCount > 0) 10f else 0f
-            return (prayerScore + tilawahScore + sunnahScore).toInt().coerceIn(0, 100)
-        }
+        get() =
+                DailyMetricsCalculator.computeRuhPercent(
+                        completedPrayersCount = completedPrayersCount,
+                        totalPrayersCount = prayers.size,
+                        tilawahCompleted = tilawah.isCompletedToday,
+                        completedSunnahCount = completedSunnahCount
+                )
 
     val ragaCompletionPercent: Int
-        get() {
-            val planScore =
-                    if (workoutPlan.isNotEmpty()) {
-                        val done = workoutPlan.count { it.isCompletedToday }
-                        (done.toFloat() / workoutPlan.size) * 100f
-                    } else {
-                        (currentExerciseReps.toFloat() /
-                                selectedExercise.targetReps.coerceAtLeast(1)) * 100f
-                    }
-            val cardioBonus = if (cardioDurationMin > 0) 15f else 0f
-            return (planScore + cardioBonus).toInt().coerceIn(0, 100)
-        }
+        get() =
+                DailyMetricsCalculator.computeRagaPercent(
+                        workoutPlan = workoutPlan,
+                        currentExerciseReps = currentExerciseReps,
+                        targetExerciseReps = selectedExercise.targetReps,
+                        cardioDurationMin = cardioDurationMin
+                )
 
     val harmonyPercent: Int
         get() = (ruhCompletionPercent + ragaCompletionPercent) / 2
@@ -306,23 +482,29 @@ data class RuhRagaUiState(
     val monthlyMonthLabel: String
         get() = displayedYearMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
 
+    fun periodSummary(
+            period: AnalyticsPeriod,
+            today: LocalDate = LocalDate.now()
+    ): PeriodProgressSummary =
+            ProgressCalculator.computePeriodSummary(
+                    period = period,
+                    currentMonthDays = matrixDays,
+                    previousMonthsDays = previousMonthsMatrixDays,
+                    previousMonthTailDays = previousMonthTailDays,
+                    today = today
+            )
+
     val activeLoggedDaysCount: Int
-        get() = matrixDays.count { it.status != DayMatrixStatus.REST }
+        get() = ProgressCalculator.summarizeCells(matrixDays).activeDaysCount
 
     val avgRuhPercent: Int
-        get() {
-            val active = matrixDays.filter { it.status != DayMatrixStatus.REST }
-            return if (active.isEmpty()) 0 else active.sumOf { it.ruhPercent } / active.size
-        }
+        get() = ProgressCalculator.summarizeCells(matrixDays).ruhPercent
 
     val avgRagaPercent: Int
-        get() {
-            val active = matrixDays.filter { it.status != DayMatrixStatus.REST }
-            return if (active.isEmpty()) 0 else active.sumOf { it.ragaPercent } / active.size
-        }
+        get() = ProgressCalculator.summarizeCells(matrixDays).ragaPercent
 
     val totalConsistencyPercent: Int
-        get() = if (activeLoggedDaysCount == 0) 0 else (avgRuhPercent + avgRagaPercent) / 2
+        get() = ProgressCalculator.summarizeCells(matrixDays).consistencyPercent
 
     val weeklyBars: List<WeeklyBalanceBar>
         get() {
@@ -435,5 +617,24 @@ private fun defaultEmptyMatrixDays(): List<MatrixDayCell> {
                 completionPercent = 0,
                 summary = "Belum ada aktivitas tercatat"
         )
+    }
+}
+
+/**
+ * Aligns monthly [days] to a Monday-first (M, T, W, T, F, S, S) 7-column calendar grid
+ * with leading empty slots before day 1 and trailing empty slots to complete the last week.
+ */
+fun buildCalendarGridSlots(
+        days: List<MatrixDayCell>,
+        displayedMonth: YearMonth
+): List<MatrixDayCell?> {
+    val leadingOffset = displayedMonth.atDay(1).dayOfWeek.value - 1
+    val totalBeforeTrailing = leadingOffset + days.size
+    val trailingOffset = (7 - (totalBeforeTrailing % 7)) % 7
+
+    return buildList(totalBeforeTrailing + trailingOffset) {
+        repeat(leadingOffset) { add(null) }
+        addAll(days)
+        repeat(trailingOffset) { add(null) }
     }
 }

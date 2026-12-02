@@ -25,16 +25,26 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        val triggerDate = PrayerAlarmPolicy.triggerDateFromMillis(triggerMillis)
-        val dedupKey = PrayerAlarmPolicy.buildDedupKey(prayerId, triggerDate)
-        val alreadyFired = prefs.getBoolean(dedupKey, false)
+        val fireWindow = PrayerAlarmPolicy.evaluateFireWindow(triggerMillis)
+        if (fireWindow == AlarmFireWindow.EARLY) {
+            // Reject early OEM misfire without marking dedupKey; reschedule properly.
+            PrayerAlarmScheduler.scheduleAllUpcomingPrayers(
+                context = context,
+                useAdhanSound = useAdhan,
+                force = true
+            )
+            return
+        }
 
-        if (!alreadyFired) {
-            prefs.edit().putBoolean(dedupKey, true).apply()
+        if (fireWindow != AlarmFireWindow.EXPIRED) {
+            val triggerDate = PrayerAlarmPolicy.triggerDateFromMillis(triggerMillis)
+            val dedupKey = PrayerAlarmPolicy.buildDedupKey(prayerId, triggerDate)
+            val alreadyFired = prefs.getBoolean(dedupKey, false)
 
-            val stale = PrayerAlarmPolicy.isStaleAlarm(triggerMillis)
-            if (!stale) {
-                if (useAdhan) {
+            if (!alreadyFired) {
+                prefs.edit().putBoolean(dedupKey, true).apply()
+
+                if (fireWindow == AlarmFireWindow.ON_TIME && useAdhan) {
                     val serviceIntent = Intent(context, PrayerAudioForegroundService::class.java).apply {
                         action = PrayerAudioForegroundService.ACTION_PLAY_PRAYER_ADHAN
                         putExtra(EXTRA_PRAYER_ID, prayerId)
@@ -42,7 +52,18 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                         putExtra(EXTRA_PRAYER_TIME, prayerTime)
                         putExtra(PrayerAudioForegroundService.EXTRA_TRIGGER_MILLIS, triggerMillis)
                     }
-                    ContextCompat.startForegroundService(context, serviceIntent)
+                    try {
+                        ContextCompat.startForegroundService(context, serviceIntent)
+                    } catch (_: Exception) {
+                        PrayerNotificationHelper.showPrayerNotification(
+                            context = context,
+                            prayerId = prayerId,
+                            prayerName = prayerName,
+                            prayerTime = prayerTime,
+                            useAdhanSound = false,
+                            triggerMillis = triggerMillis
+                        )
+                    }
                 } else {
                     PrayerNotificationHelper.showPrayerNotification(
                         context = context,
@@ -56,11 +77,10 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             }
         }
 
-        // Chain the single next upcoming prayer alarm with latest preferences
-        PrayerAlarmScheduler.scheduleNextPrayer(
+        PrayerAlarmScheduler.scheduleAllUpcomingPrayers(
             context = context,
             useAdhanSound = useAdhan,
-            force = true
+            force = false
         )
     }
 

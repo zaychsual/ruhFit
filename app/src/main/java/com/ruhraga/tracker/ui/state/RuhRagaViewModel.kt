@@ -8,6 +8,7 @@ import com.ruhraga.tracker.audio.WorkoutAlarmPlayer
 import com.ruhraga.tracker.data.RuhRagaStorage
 import com.ruhraga.tracker.data.WorkoutDatabaseHelper
 import com.ruhraga.tracker.prayer.AlarmWatchdogWorker
+import com.ruhraga.tracker.prayer.PrayerAlarmPolicy
 import com.ruhraga.tracker.prayer.PrayerAlarmScheduler
 import com.ruhraga.tracker.prayer.PrayerNotificationHelper
 import com.ruhraga.tracker.prayer.PrayerTimeCalculator
@@ -46,7 +47,9 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
                                     tahajjudAlarmMinute = prefs.getInt("tahajjud_alarm_minute", 30),
                                     tahajjudSnoozeCount = prefs.getInt("tahajjud_snooze_count", 3),
                                     tahajjudAlarmVolume =
-                                            prefs.getFloat("tahajjud_alarm_volume", 0.8f)
+                                            prefs.getFloat("tahajjud_alarm_volume", 0.8f),
+                                    adhkarHapticEnabled =
+                                            prefs.getBoolean("adhkar_haptic_enabled", true)
                             )
                     )
             )
@@ -217,43 +220,22 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { current ->
             val updated = transform(current)
             val todayDay = LocalDate.now().dayOfMonth
-            val ruhPct = updated.ruhCompletionPercent
-            val ragaPct = updated.ragaCompletionPercent
-            val hasRuh = updated.hasRuhActivityToday
-            val hasRaga = updated.hasRagaActivityToday
-
-            val status =
-                    when {
-                        hasRuh && hasRaga -> DayMatrixStatus.PERFECT_DUAL
-                        hasRuh -> DayMatrixStatus.RUH_ONLY
-                        hasRaga -> DayMatrixStatus.RAGA_ONLY
-                        else -> DayMatrixStatus.REST
-                    }
-
-            val summaryParts = buildList {
-                if (updated.completedPrayersCount > 0)
-                        add("${updated.completedPrayersCount}/5 Shalat")
-                if (updated.tilawah.isCompletedToday) add("Tilawah")
-                if (updated.totalSessionReps > 0) add("${updated.totalSessionReps} Reps")
-                if (updated.cardioDurationMin > 0) add("${updated.cardioDurationMin}m Cardio")
-            }
-            val summaryText =
-                    if (summaryParts.isEmpty()) "Belum ada aktivitas tercatat"
-                    else summaryParts.joinToString(", ")
+            val todayCell =
+                    DailyMetricsCalculator.computeDayCell(
+                            day = todayDay,
+                            prayers = updated.prayers,
+                            sunnahItems = updated.sunnahItems,
+                            tilawahCompleted = updated.tilawah.isCompletedToday,
+                            workoutPlan = updated.workoutPlan,
+                            selectedExercise = updated.selectedExercise,
+                            currentExerciseReps = updated.currentExerciseReps,
+                            totalSessionReps = updated.totalSessionReps,
+                            cardioDurationMin = updated.cardioDurationMin
+                    )
 
             val updatedMatrix =
                     updated.matrixDays.map { cell ->
-                        if (cell.day == todayDay) {
-                            cell.copy(
-                                    status = status,
-                                    ruhPercent = ruhPct,
-                                    ragaPercent = ragaPct,
-                                    completionPercent = updated.harmonyPercent,
-                                    summary = summaryText
-                            )
-                        } else {
-                            cell
-                        }
+                        if (cell.day == todayDay) todayCell else cell
                     }
             val finalState =
                     updated.copy(
@@ -441,31 +423,15 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
 
     fun tapTasbih() {
         _uiState.update { state ->
-            val t = state.tasbih
-            val next =
-                    when (t.activePhaseIndex) {
-                        0 ->
-                                t.copy(
-                                        subhanallah =
-                                                (t.subhanallah + 1).coerceAtMost(t.targetPerPhase)
-                                )
-                        1 ->
-                                t.copy(
-                                        alhamdulillah =
-                                                (t.alhamdulillah + 1).coerceAtMost(t.targetPerPhase)
-                                )
-                        else -> {
-                            if (t.allahuAkbar < t.targetPerPhase) {
-                                t.copy(allahuAkbar = t.allahuAkbar + 1)
-                            } else {
-                                TasbihState(subhanallah = 0, alhamdulillah = 0, allahuAkbar = 0)
-                            }
-                        }
-                    }
-            val nextState = state.copy(tasbih = next)
+            val nextState = state.copy(tasbih = state.tasbih.nextState())
             storage.saveState(nextState)
             nextState
         }
+    }
+
+    fun setAdhkarHapticEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("adhkar_haptic_enabled", enabled).apply()
+        _uiState.update { it.copy(adhkarHapticEnabled = enabled) }
     }
 
     fun addWorkoutPlanItem(
@@ -671,7 +637,7 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun syncTahajjudAlarm() {
+    private fun syncTahajjudAlarm(force: Boolean = false) {
         val app = getApplication<Application>()
         val state = _uiState.value
         if (state.tahajjudAlarmEnabled) {
@@ -680,7 +646,8 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
                     hour = state.tahajjudAlarmHour,
                     minute = state.tahajjudAlarmMinute,
                     snoozeCount = state.tahajjudSnoozeCount,
-                    volume = state.tahajjudAlarmVolume
+                    volume = state.tahajjudAlarmVolume,
+                    force = force
             )
         } else {
             TahajjudAlarmScheduler.cancelAll(app)
@@ -699,20 +666,30 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
                     isAlarmPreviewPlaying = if (next) it.isAlarmPreviewPlaying else false
             )
         }
-        syncTahajjudAlarm()
+        syncTahajjudAlarm(force = true)
+    }
+
+    fun setTahajjudTime(hour: Int, minute: Int) {
+        updateTahajjudTime(hour, minute)
     }
 
     fun adjustTahajjudTime(deltaHour: Int, deltaMinute: Int) {
+        val state = _uiState.value
+        val newHour = (state.tahajjudAlarmHour + deltaHour + 24) % 24
+        val newMinute = (state.tahajjudAlarmMinute + deltaMinute + 60) % 60
+        updateTahajjudTime(newHour, newMinute)
+    }
+
+    private fun updateTahajjudTime(hour: Int, minute: Int) {
+        val (safeHour, safeMinute) = PrayerAlarmPolicy.normalizeTime(hour, minute)
         _uiState.update { state ->
-            val newHour = (state.tahajjudAlarmHour + deltaHour + 24) % 24
-            val newMinute = (state.tahajjudAlarmMinute + deltaMinute + 60) % 60
             prefs.edit()
-                    .putInt("tahajjud_alarm_hour", newHour)
-                    .putInt("tahajjud_alarm_minute", newMinute)
+                    .putInt("tahajjud_alarm_hour", safeHour)
+                    .putInt("tahajjud_alarm_minute", safeMinute)
                     .apply()
-            state.copy(tahajjudAlarmHour = newHour, tahajjudAlarmMinute = newMinute)
+            state.copy(tahajjudAlarmHour = safeHour, tahajjudAlarmMinute = safeMinute)
         }
-        syncTahajjudAlarm()
+        syncTahajjudAlarm(force = true)
     }
 
     fun adjustTahajjudSnooze(delta: Int) {
@@ -721,7 +698,7 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
             prefs.edit().putInt("tahajjud_snooze_count", next).apply()
             state.copy(tahajjudSnoozeCount = next)
         }
-        syncTahajjudAlarm()
+        syncTahajjudAlarm(force = true)
     }
 
     fun setTahajjudAlarmVolume(volume: Float) {
@@ -729,7 +706,7 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
         prefs.edit().putFloat("tahajjud_alarm_volume", clamped).apply()
         WorkoutAlarmPlayer.updateVolume(clamped)
         _uiState.update { it.copy(tahajjudAlarmVolume = clamped) }
-        syncTahajjudAlarm()
+        syncTahajjudAlarm(force = true)
     }
 
     fun toggleAlarmPreview() {
@@ -859,17 +836,104 @@ class RuhRagaViewModel(application: Application) : AndroidViewModel(application)
 
     fun openDayResume(day: Int) {
         val state = _uiState.value
+        val today = LocalDate.now()
         val targetDate =
                 state.displayedYearMonth.atDay(
                         day.coerceIn(1, state.displayedYearMonth.lengthOfMonth())
                 )
+        if (targetDate.isAfter(today)) return
         val cell = state.displayedMatrixDays.firstOrNull { it.day == day }
-        val resume = storage.loadDailyActivityResume(targetDate, state.workoutPlan, cell)
+        val resume = storage.loadDailyActivityResume(targetDate, state.workoutPlan, cell, today)
         _uiState.update { it.copy(selectedMatrixDay = day, selectedDayResume = resume) }
     }
 
     fun dismissDayResume() {
         _uiState.update { it.copy(selectedDayResume = null) }
+    }
+
+    fun openBackdateEditor(day: Int) {
+        val state = _uiState.value
+        val today = LocalDate.now()
+        val targetDate =
+                state.displayedYearMonth.atDay(
+                        day.coerceIn(1, state.displayedYearMonth.lengthOfMonth())
+                )
+        if (targetDate.isAfter(today)) return
+
+        val draft = storage.loadBackdateDraft(targetDate, state, today) ?: return
+        _uiState.update {
+            it.copy(
+                    selectedMatrixDay = day,
+                    selectedDayResume = null,
+                    backdateDraft = draft
+            )
+        }
+    }
+
+    fun dismissBackdateEditor() {
+        _uiState.update { it.copy(backdateDraft = null) }
+    }
+
+    fun saveBackdateActivity(draft: BackdateActivityDraft) {
+        val today = LocalDate.now()
+        if (draft.date.isAfter(today)) return
+
+        val safeReps = draft.currentExerciseReps.coerceAtLeast(0)
+        val safeDuration = draft.cardioDurationMin.coerceAtLeast(0)
+        val safeDistance = draft.cardioDistanceKm.coerceAtLeast(0f)
+        val normalizedDraft =
+                draft.copy(
+                        currentExerciseReps = safeReps,
+                        cardioDurationMin = safeDuration,
+                        cardioDistanceKm = safeDistance
+                )
+
+        if (normalizedDraft.date == today) {
+            updateAndSyncTodayMatrix { state ->
+                val planReps =
+                        normalizedDraft.workoutPlan.filter { it.isCompletedToday }.sumOf { it.totalReps }
+                state.copy(
+                        prayers = normalizedDraft.prayers,
+                        sunnahItems = normalizedDraft.sunnahItems,
+                        tilawah =
+                                state.tilawah.copy(
+                                        isCompletedToday = normalizedDraft.tilawahCompleted,
+                                        progressPercent =
+                                                if (normalizedDraft.tilawahCompleted) 100 else 0
+                                ),
+                        workoutPlan = normalizedDraft.workoutPlan,
+                        selectedExercise = normalizedDraft.selectedExercise,
+                        currentExerciseReps = safeReps,
+                        totalSessionReps = maxOf(planReps, safeReps),
+                        cardioMode = normalizedDraft.cardioMode,
+                        cardioDurationMin = safeDuration,
+                        cardioDistanceKm = safeDistance,
+                        backdateDraft = null
+                )
+            }
+            return
+        }
+
+        val current = _uiState.value
+        if (!storage.saveBackdateActivity(normalizedDraft, current, today)) return
+
+        val currentMonthCells = storage.loadMatrixForMonth(YearMonth.from(today))
+        val displayedCells =
+                if (current.displayedYearMonth == YearMonth.from(today)) {
+                    currentMonthCells
+                } else {
+                    storage.loadMatrixForMonth(current.displayedYearMonth)
+                }
+        val (prevMonths, prevTail) = storage.loadHistorySlices(today)
+        _uiState.update { state ->
+            state.copy(
+                    matrixDays = currentMonthCells,
+                    displayedMatrixDays = displayedCells,
+                    previousMonthsMatrixDays = prevMonths,
+                    previousMonthTailDays = prevTail,
+                    backdateDraft = null
+            )
+        }
     }
 
     private fun startRestTicker() {

@@ -198,10 +198,11 @@ fun RuhRagaApp(viewModel: RuhRagaViewModel = viewModel()) {
                         onToggleReminder = viewModel::toggleReminder,
                         onToggleAdhanSound = viewModel::toggleAdhanSound,
                         onToggleTahajjudAlarm = viewModel::toggleTahajjudAlarm,
-                        onAdjustTahajjudTime = viewModel::adjustTahajjudTime,
+                        onSetTahajjudTime = viewModel::setTahajjudTime,
                         onAdjustTahajjudSnooze = viewModel::adjustTahajjudSnooze,
                         onChangeTahajjudVolume = viewModel::setTahajjudAlarmVolume,
                         onToggleAlarmPreview = viewModel::toggleAlarmPreview,
+                        onToggleAdhkarHaptic = viewModel::setAdhkarHapticEnabled,
                         onRescheduleAlarms = viewModel::rescheduleAlarmsOnResume,
                         onAddMasterWorkout = { name, sets, reps ->
                             viewModel.addWorkoutPlanItem(name, sets, reps, isMaster = true)
@@ -217,7 +218,10 @@ fun RuhRagaApp(viewModel: RuhRagaViewModel = viewModel()) {
                         onSelectMatrixDay = viewModel::selectMatrixDay,
                         onNavigateMonth = viewModel::navigateAnalyticsMonth,
                         onLongClickDay = viewModel::openDayResume,
-                        onDismissResume = viewModel::dismissDayResume
+                        onDismissResume = viewModel::dismissDayResume,
+                        onOpenBackdate = viewModel::openBackdateEditor,
+                        onSaveBackdate = viewModel::saveBackdateActivity,
+                        onDismissBackdate = viewModel::dismissBackdateEditor
                 )
             }
 

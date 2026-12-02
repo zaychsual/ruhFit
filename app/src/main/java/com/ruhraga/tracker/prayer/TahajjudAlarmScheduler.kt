@@ -14,6 +14,10 @@ object TahajjudAlarmScheduler {
 
     private const val REQUEST_CODE_MAIN = 2001
     private const val REQUEST_CODE_SNOOZE = 2002
+    private const val PREFS_NAME = "ruh_raga_prefs"
+    private const val KEY_SCHEDULED_MILLIS = "tahajjud_scheduled_millis"
+    private const val KEY_SCHEDULED_SNOOZE = "tahajjud_scheduled_snooze"
+    private const val KEY_SCHEDULED_VOLUME = "tahajjud_scheduled_volume"
 
     fun buildTriggerIntent(context: Context): Intent {
         return Intent(context, TahajjudAlarmReceiver::class.java).apply {
@@ -26,11 +30,15 @@ object TahajjudAlarmScheduler {
         hour: Int,
         minute: Int,
         snoozeCount: Int,
-        volume: Float
+        volume: Float,
+        force: Boolean = false
     ) {
+        PrayerNotificationHelper.ensureChannels(context)
         val now = LocalDateTime.now()
         val today = now.toLocalDate()
-        var triggerDateTime = today.atTime(LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59)))
+        val safeHour = hour.coerceIn(0, 23)
+        val safeMinute = minute.coerceIn(0, 59)
+        var triggerDateTime = today.atTime(LocalTime.of(safeHour, safeMinute))
         if (!triggerDateTime.isAfter(now)) {
             triggerDateTime = today.plusDays(1).atTime(triggerDateTime.toLocalTime())
         }
@@ -40,15 +48,42 @@ object TahajjudAlarmScheduler {
             .toInstant()
             .toEpochMilli()
 
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existingPending = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_MAIN,
+            buildTriggerIntent(context),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val savedMillis = prefs.getLong(KEY_SCHEDULED_MILLIS, -1L)
+        val savedSnooze = prefs.getInt(KEY_SCHEDULED_SNOOZE, -1)
+        val savedVolume = prefs.getFloat(KEY_SCHEDULED_VOLUME, -1f)
+
+        if (!force &&
+            existingPending != null &&
+            savedMillis == triggerAtMillis &&
+            savedSnooze == snoozeCount &&
+            savedVolume == volume
+        ) {
+            return
+        }
+
         val intent = buildTriggerIntent(context).apply {
-            putExtra(TahajjudAlarmReceiver.EXTRA_HOUR, hour)
-            putExtra(TahajjudAlarmReceiver.EXTRA_MINUTE, minute)
+            putExtra(TahajjudAlarmReceiver.EXTRA_HOUR, safeHour)
+            putExtra(TahajjudAlarmReceiver.EXTRA_MINUTE, safeMinute)
             putExtra(TahajjudAlarmReceiver.EXTRA_SNOOZE_REMAINING, snoozeCount)
             putExtra(TahajjudAlarmReceiver.EXTRA_SNOOZE_TOTAL, snoozeCount)
             putExtra(TahajjudAlarmReceiver.EXTRA_VOLUME, volume)
             putExtra(TahajjudAlarmReceiver.EXTRA_TRIGGER_MILLIS, triggerAtMillis)
         }
         scheduleExactOrAllowIdle(context, REQUEST_CODE_MAIN, triggerAtMillis, intent)
+
+        prefs.edit()
+            .putLong(KEY_SCHEDULED_MILLIS, triggerAtMillis)
+            .putInt(KEY_SCHEDULED_SNOOZE, snoozeCount)
+            .putFloat(KEY_SCHEDULED_VOLUME, volume)
+            .apply()
     }
 
     fun scheduleSnooze(
@@ -86,6 +121,12 @@ object TahajjudAlarmScheduler {
                 pi.cancel()
             }
         }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SCHEDULED_MILLIS)
+            .remove(KEY_SCHEDULED_SNOOZE)
+            .remove(KEY_SCHEDULED_VOLUME)
+            .apply()
     }
 
     private fun scheduleExactOrAllowIdle(

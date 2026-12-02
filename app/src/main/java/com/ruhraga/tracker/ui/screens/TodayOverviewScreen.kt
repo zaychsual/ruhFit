@@ -538,7 +538,7 @@ private fun UpcomingPrayerCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "$prayerName Prayer",
+                        text = "${com.ruhraga.tracker.prayer.PrayerAlarmPolicy.displayPrayerName(prayerName)} Prayer",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
